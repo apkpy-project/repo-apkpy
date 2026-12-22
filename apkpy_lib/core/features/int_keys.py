@@ -33,6 +33,8 @@ refusal.
 
 import ast
 
+from .. import ast_compat
+
 _COUNT = [0]
 
 
@@ -54,7 +56,7 @@ def _placed(expr, like):
 def keys_expr(name, like):
     """[int(x) for x in name]: the keys as numbers, in the dict's order."""
     x = _fresh()
-    return _placed(ast.parse("[int(%s) for %s in %s]" % (x, x, name), mode="eval").body, like)
+    return _placed(ast_compat.parse("[int(%s) for %s in %s]" % (x, x, name), mode="eval").body, like)
 
 
 def shown_expr(name, like):
@@ -62,11 +64,11 @@ def shown_expr(name, like):
     x = _fresh()
     text = '"{" + ", ".join([str(int(%s)) + ": " + str([%s[%s]])[1:-1] for %s in %s]) + "}"' % (
         x, name, x, x, name)
-    return _placed(ast.parse(text, mode="eval").body, like)
+    return _placed(ast_compat.parse(text, mode="eval").body, like)
 
 
 def _statement(text, like):
-    stmt = ast.parse(text).body[0]
+    stmt = ast_compat.parse(text).body[0]
     return _placed(stmt, like)
 
 

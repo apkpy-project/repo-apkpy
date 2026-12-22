@@ -24,6 +24,7 @@ class Program:
         self.names = {}          # class name -> display of its file (Script and @dataclass names are game-wide)
         self.main = None         # main.py's ModuleCode
         self.assets = {}         # what assets.* was asked for, in any file
+        self.texts = {}          # display -> text read in place of the file (the Studio's code, saved or not)
 
     def record_names(self):
         codes = list(self.modules.values()) + ([self.main] if self.main is not None else [])

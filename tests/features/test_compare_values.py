@@ -107,7 +107,8 @@ class NumbersAgainstNumbers(unittest.TestCase):
     def test_a_loop_counts_to_its_end(self):
         java = _java('i = 0\nn = 12\nwhile i < n:\n    i += 1\ntoast(str(i))')
         line = _test_of(java, "while (")
-        self.assertIn("%s < %s" % (self.NUMBER % "i", self.NUMBER % "n"), line)
+        # i changes in the loop, so it is a real long there (typed_locals).
+        self.assertIn("(i) < %s" % (self.NUMBER % "n"), line)
         self.assertNotIn("compareTo", line)
 
     def test_a_number_below_zero_is_a_number(self):

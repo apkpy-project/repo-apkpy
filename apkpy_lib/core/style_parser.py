@@ -131,11 +131,17 @@ def parse_css(css_text):
     )
     for name, content in kf_blocks:
         kf_dict = {}
-        for stage, props_str in re.findall(r'([a-zA-Z0-9%]+)\s*\{([^{}]*)\}', content):
+        # A stop is `from`, `to`, `50%`, `37.5%` or `0%, 100%`; the last
+        # declaration of a stop needs no `;`, as in CSS (`from { opacity: 0 }`
+        # lost its opacity until 1.16).
+        for stage, props_str in re.findall(r'([^{}]+?)\s*\{([^{}]*)\}', content):
             props = {}
-            for key, value in re.findall(r'([\w-]+)\s*:\s*([^;]*?);', props_str):
-                props[key.strip()] = _value(key.strip(), ' '.join(value.split()))
-            kf_dict[stage.strip()] = props
+            for declaration in props_str.split(';'):
+                key, colon, value = declaration.partition(':')
+                key = key.strip()
+                if colon and key and re.match(r'^[\w-]+$', key):
+                    props[key] = _value(key, ' '.join(value.split()))
+            kf_dict[' '.join(stage.split())] = props
         keyframes[name.strip()] = kf_dict
 
     clean_css = re.sub(
@@ -200,7 +206,7 @@ KNOWN_PROPERTIES = frozenset(COLOR_PROPERTIES | frozenset((
     'subtitle-lines', 'subtitle-size', 'trailing-size', 'rows', 'max-rows',
     'syntax', 'shimmer',
     # Shape
-    'border-width', 'border-radius', 'box-shadow', 'stroke-width',
+    'border-width', 'border-radius', 'box-shadow', 'elevation', 'stroke-width',
     # Space
     'padding', 'padding-top', 'padding-right', 'padding-bottom',
     'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom',
@@ -214,10 +220,12 @@ KNOWN_PROPERTIES = frozenset(COLOR_PROPERTIES | frozenset((
     'grid-template-columns', 'grid-column', 'grid-row',
     'position', 'top', 'right', 'bottom', 'left', 'z-index',
     # Media and effects
-    'opacity', 'object-fit', 'filter', 'scale', 'background-image',
+    'opacity', 'object-fit', 'filter', 'scale', 'background-image', 'transform',
+    'glass', 'backdrop-filter',
     # Behaviour
-    'transition', 'press', 'code-copy', 'animation-name',
-    'animation-duration',
+    'transition', 'press', 'haptic', 'code-copy', 'animation', 'animation-name',
+    'animation-duration', 'animation-timing-function', 'animation-delay',
+    'animation-iteration-count', 'animation-direction', 'animation-fill-mode',
 )))
 
 # What difflib will not find on its own, because the right answer is not a
@@ -226,7 +234,6 @@ KNOWN_PROPERTIES = frozenset(COLOR_PROPERTIES | frozenset((
 # better answered with silence than with a near-miss that means something else
 # entirely -- difflib happily offers `text-transform` for `transform`.
 _PROPERTY_HINTS = {
-    'elevation': 'box-shadow',
     'shadow': 'box-shadow',
     'border': 'border-width',
     'font': 'font-size',
@@ -240,13 +247,9 @@ _PROPERTY_HINTS = {
     'border-left-width': 'border-width',
     'border-top-color': 'border-color',
     'border-left-color': 'border-color',
-    'animation': 'animation-name',
     'min-width': 'width',
     'max-height': 'height',
     'align-content': None,
-    'animation-delay': None,
-    'animation-iteration-count': None,
-    'transform': None,
     'overflow': None,
     'float': None,
     'cursor': None,
@@ -254,8 +257,11 @@ _PROPERTY_HINTS = {
     'box-sizing': None,
     'text-decoration': None,
     'text-shadow': None,
-    'backdrop-filter': None,
     'outline': None,
+    # Spellings of glass a browser or another toolkit would understand.
+    'glass-effect': 'glass',
+    'liquid-glass': 'glass',
+    '-webkit-backdrop-filter': 'backdrop-filter',
 }
 
 _UNKNOWN_PROPERTIES_REPORTED = set()
@@ -351,9 +357,59 @@ def report_hex_order(css_text):
     ))
 
 
+_GLASS_VALUES_REPORTED = set()
+
+
+def glass_value_problems(styles):
+    """``[(selector, property, value)]`` for each ``glass:`` that names no
+    kind and each ``backdrop-filter:`` ApkPy reads nothing from."""
+    from .. import glass_rules
+    found = []
+    for selector, block in (styles or {}).items():
+        if not isinstance(block, dict) or str(selector).startswith('__'):
+            continue
+        value = block.get('glass')
+        if value is not None and glass_rules.unknown_value(value):
+            found.append((selector, 'glass', str(value)))
+        value = block.get('backdrop-filter')
+        if value is not None and str(value).strip().lower() != 'none' \
+                and not glass_rules.parse_backdrop(value):
+            found.append((selector, 'backdrop-filter', str(value)))
+    return found
+
+
+def report_glass_values(styles):
+    """Say so, once per value per process, and carry on building."""
+    for selector, prop, value in glass_value_problems(styles):
+        if (prop, value) in _GLASS_VALUES_REPORTED:
+            continue
+        _GLASS_VALUES_REPORTED.add((prop, value))
+        from ..diagnostics import Diagnostic, report_diagnostic
+        if prop == 'glass':
+            expected = 'liquid, clear, frosted or none'
+            cause = ('glass: takes the kind of glass: liquid (blurred, bent at '
+                     'the edge), clear (barely blurred, over photos) or frosted '
+                     '(heavily blurred, for text over busy things).')
+        else:
+            expected = 'blur(12px), saturate(160%), or both'
+            cause = ('ApkPy reads blur() and saturate() from backdrop-filter; '
+                     'with neither there is nothing to draw.')
+        report_diagnostic(Diagnostic(
+            code='U2058',
+            title='This glass is not one ApkPy draws',
+            message='%s: %s in %r was ignored.' % (prop, value, selector),
+            cause=cause,
+            expected=expected,
+            received=repr(value),
+            suggestions=['glass: liquid;', 'backdrop-filter: blur(12px) saturate(160%);'],
+            docs='https://repo-apkpy.pages.dev/themes-styling/#glass',
+        ))
+
+
 def report_unknown_properties(styles, keyframes=None):
     """Say so, once per name per process, and carry on building."""
     import difflib
+    report_glass_values(styles)
 
     for prop, selector in unknown_properties(styles, keyframes):
         if prop in _UNKNOWN_PROPERTIES_REPORTED:
@@ -401,13 +457,13 @@ COMPONENT_ARGUMENTS = {
     'action': frozenset(('command', 'icon', 'id', 'label')),
     'app_bar': frozenset(('actions', 'id', 'leading', 'screen', 'title')),
     'avatar': frozenset(('blur', 'cache', 'command', 'describe', 'fade_in',
-        'fallback', 'id', 'parent', 'placeholder', 'screen', 'size', 'src',
+        'fallback', 'hero', 'id', 'parent', 'placeholder', 'screen', 'size', 'src',
         'status', 'tint', 'visible')),
     'bottom_nav': frozenset(('icons', 'icons_active', 'indicator', 'labels',
         'screens')),
     'button': frozenset(('active', 'active_icon', 'command', 'describe', 'icon',
         'id', 'parent', 'screen', 'text', 'variant', 'visible')),
-    'card': frozenset(('actions', 'content', 'id', 'image', 'on_click', 'parent',
+    'card': frozenset(('actions', 'content', 'hero', 'id', 'image', 'on_click', 'parent',
         'screen', 'subtitle', 'title', 'variant')),
     'card_action': frozenset(('command', 'icon', 'id', 'text', 'variant')),
     'carousel': frozenset(('id', 'items', 'on_click', 'parent', 'screen')),
@@ -415,7 +471,7 @@ COMPONENT_ARGUMENTS = {
         'parent', 'screen', 'value', 'x', 'y')),
     'chips': frozenset(('check', 'icons', 'id', 'multiple', 'on_change', 'options',
         'parent', 'required', 'screen', 'selected')),
-    'container': frozenset(('id', 'on_click', 'parent', 'screen', 'visible')),
+    'container': frozenset(('hero', 'id', 'on_click', 'parent', 'screen', 'visible')),
     'drawer': frozenset(('header', 'icons', 'id', 'labels', 'screens',
         'subtitle')),
     'empty_state': frozenset(('action', 'icon', 'id', 'message', 'on_action',
@@ -425,13 +481,14 @@ COMPONENT_ARGUMENTS = {
     'grid': frozenset(('cols', 'id', 'items', 'on_click', 'parent',
         'screen')),
     'pager': frozenset(('id', 'parent', 'screen')),
+    'expander': frozenset(('expanded', 'id', 'parent', 'screen', 'title')),
     'progress': frozenset(('id', 'max', 'parent', 'screen', 'value')),
     'web_page': frozenset(('html', 'id', 'parent', 'screen', 'url')),
     'segmented': frozenset(('check', 'icons', 'id', 'multiple', 'on_change', 'options',
         'parent', 'required', 'screen', 'selected')),
     'tab': frozenset(('describe', 'icon', 'id', 'parent', 'text')),
     'image': frozenset(('aspect_ratio', 'blur', 'cache', 'command',
-        'describe', 'fade_in', 'fallback', 'id', 'parent', 'placeholder',
+        'describe', 'fade_in', 'fallback', 'hero', 'id', 'parent', 'placeholder',
         'screen', 'src', 'tint', 'visible', 'zoom')),
     'input_field': frozenset(('action', 'autofill', 'error', 'help', 'id', 'on_change',
         'on_submit', 'parent', 'placeholder', 'required', 'screen', 'type')),
@@ -463,9 +520,9 @@ COMPONENT_ARGUMENTS = {
     'video': frozenset(('aspect_ratio', 'autoplay', 'controls', 'fit', 'id',
         'loop', 'muted', 'on_end', 'on_error', 'on_progress', 'on_ready',
         'parent', 'poster', 'preload', 'screen', 'src')),
-    'virtual_collection': frozenset(('buffer', 'columns', 'id', 'item_height', 'row',
+    'virtual_collection': frozenset(('appear', 'buffer', 'columns', 'id', 'item_height', 'row',
         'items', 'layout', 'on_click', 'on_end_reached', 'on_refresh',
-        'on_reorder', 'parent', 'prefetch', 'reorder', 'screen', 'swipe_left',
+        'on_reorder', 'parent', 'prefetch', 'reorder', 'screen', 'stagger', 'swipe_left',
         'swipe_right', 'template', 'variant')),
 }
 

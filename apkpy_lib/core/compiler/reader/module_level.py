@@ -15,8 +15,22 @@ from ...features import ui_functions as ui_functions_feature
 from ...features import notifications as notifications_feature
 from ...features import camera as camera_feature
 from ...features import keyboard as keyboard_feature
+from ...features import motion as motion_feature
+from ...features import enabled as enabled_feature
+from ...features import expander as expander_feature
+from ...features import screen_motion as screen_motion_feature
 from .... import motion
 from ....diagnostics import ApkpyError
+
+# btn = button("Entrar", screen=login_screen): the calls that make a component
+# the module names. FirstPass.prescan_component_names reads them too.
+COMPONENT_CALLS = (
+    'button', 'inputs', 'input_field', 'label', 'container', 'card', 'image', 'video',
+    'camera_view', 'map_view', 'avatar', 'list_row', 'list_view', 'virtual_collection',
+    'markdown', 'rich_text', 'tree_view', 'carousel', 'grid', 'spinner', 'skeleton',
+    'empty_state', 'error_state', 'upload_button', 'pager', 'tab', 'chart', 'chips',
+    'segmented', 'web_page', 'draw_pad', 'expander',
+)
 from ... import unsupported
 from ..kinds import _list_params
 from ..expressions import _CMP_OPS, _cond_shape_supported, _written_comparand
@@ -44,6 +58,8 @@ class ModuleReader:
             # passam um número, dentro do corpo ele conta como número e
             # `cents / 100` volta a ser uma conta em vez de um refúgio.
             'numeric_args': self.numeric_args_for(node.name, arg_names),
+            # Those of them an int at one call and a float at another.
+            'mixed_numeric_args': set(self.numeric_mixed_params.get(node.name, ())),
             'returns_value': returns_value,
             # cart.append(x) on a parameter: a list, as str(cart) shows it.
             'list_params': _list_params(node),
@@ -250,7 +266,7 @@ class ModuleReader:
                 template['_row_template'] = True
 
         # btn = button("Entrar", screen=login_screen)
-        elif isinstance(func, ast.Name) and func.id in ('button', 'inputs', 'input_field', 'label', 'container', 'card', 'image', 'video', 'camera_view', 'map_view', 'avatar', 'list_row', 'list_view', 'virtual_collection', 'markdown', 'rich_text', 'tree_view', 'carousel', 'grid', 'spinner', 'skeleton', 'empty_state', 'error_state', 'upload_button', 'pager', 'tab', 'chart', 'chips', 'segmented', 'web_page', 'draw_pad'):
+        elif isinstance(func, ast.Name) and func.id in COMPONENT_CALLS:
             self._parse_component_call(func.id, value, py_var=var_name)
 
         elif isinstance(func, ast.Name) and func.id in (
@@ -301,6 +317,11 @@ class ModuleReader:
                     'sql_node': sql_node,
                     'params_node': params_node
                 })
+
+        else:
+            # R = random.randint(1, 6): nothing above has a place for it, so it
+            # is not in the Java. Kept for module_flow.refuse_dropped_reads.
+            self.dropped_top_values.append((var_name, node))
 
         self.generic_visit(node)
 
@@ -373,6 +394,21 @@ class ModuleReader:
             return
         if contacts_feature.is_call(call):
             self.module_init_cmds.append(contacts_feature.parse_call(self, call))
+            return
+        # title.fade_in() or send.disable() at the top of the file: each
+        # screen's onCreate runs them on its own views. They were left out of
+        # the Java without a word, while the Previewer ran them.
+        if expander_feature.is_call(self, func):
+            self.module_init_cmds.append(expander_feature.parse_call(self, call, func))
+            return
+        if motion_feature.is_call(self, func):
+            self.module_init_cmds.append(motion_feature.parse(self, call, func))
+            return
+        if enabled_feature.is_call(self, func):
+            self.module_init_cmds.append(enabled_feature.parse(self, call, func))
+            return
+        if motion_feature.is_swap(func, call):
+            self.module_init_cmds.append(motion_feature.parse_swap(self, call, func))
             return
 
         # state.bind(component, "{value} items") and visibility bindings are
@@ -462,7 +498,7 @@ class ModuleReader:
             self.module_init_cmds.extend(self._parse_statements([node]))
 
         # Chamadas standalone: label("...", screen=x), inputs("...", screen=x)
-        elif isinstance(func, ast.Name) and func.id in ('button', 'inputs', 'input_field', 'label', 'container', 'card', 'image', 'video', 'camera_view', 'map_view', 'avatar', 'list_row', 'list_view', 'virtual_collection', 'markdown', 'rich_text', 'tree_view', 'carousel', 'grid', 'spinner', 'skeleton', 'empty_state', 'error_state', 'upload_button', 'pager', 'tab', 'chart', 'chips', 'segmented', 'web_page', 'draw_pad'):
+        elif isinstance(func, ast.Name) and func.id in COMPONENT_CALLS:
             self._parse_component_call(func.id, call)
 
         elif isinstance(func, ast.Name) and func.id in (
@@ -673,8 +709,9 @@ class ModuleReader:
                         # This is the form the published examples use, and it
                         # dropped the argument on the floor -- so the docs
                         # showed a transition that only the Previewer played.
-                        'transition': motion.normalise_transition(
-                            self._kw(call.keywords, 'transition', 'none')),
+                        'transition': screen_motion_feature.written(
+                            self._kw_node(call.keywords, 'transition'),
+                            getattr(call, 'lineno', 0)),
                     })
 
         # bottom_nav([home, profile], labels=["Home", "Profile"], icons=["home", "person"])

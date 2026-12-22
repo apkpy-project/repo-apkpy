@@ -28,6 +28,8 @@ public class GameActivity extends Activity implements GameHost {
 
     private GameSurface view;
     private boolean answered;
+    /** The accelerometer, only for a game that reads the tilt (game.json "tilt"). */
+    private Tilt tilt;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -131,10 +133,15 @@ public class GameActivity extends Activity implements GameHost {
         if (view != null) {
             view.game().platform.audio().resume();
             view.start();
+            if (view.game().config.tilt) {
+                if (tilt == null) tilt = new Tilt(this);
+                tilt.start(view.game());
+            }
         }
     }
 
     @Override protected void onPause() {
+        if (tilt != null) tilt.stop();
         if (view != null) {
             view.stop();
             view.game().platform.audio().pause();

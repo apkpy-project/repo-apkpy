@@ -359,10 +359,22 @@ class TheNamesWeShipTests(unittest.TestCase):
     """
 
     PATTERNS = (
-        r'icons?\s*=\s*"([a-z0-9_]+)"',
-        r'"icon"\s*:\s*"([a-z0-9_]+)"',
+        r'icon\s*=\s*"([a-z0-9_:-]+)"',
+        r'"icon"\s*:\s*"([a-z0-9_:-]+)"',
         r'icons\s*=\s*\[([^\]]*)\]',
     )
+    # Theme(icons="rounded"): a set of Material Symbols, not an icon.
+    THEME_SET = r'icons\s*=\s*"([a-z0-9_-]+)"'
+
+    @staticmethod
+    def _known(name, catalogue):
+        """An icon= value that draws: ApkPy's own, or a Material Symbol in a
+        set -- looked up in the list that ships, without fetching anything."""
+        from apkpy_lib import material_symbols
+        chosen, plain = material_symbols.split(name)
+        if chosen is None or chosen == material_symbols.CLASSIC:
+            return plain in catalogue
+        return chosen in material_symbols.SETS and material_symbols.canonical(plain) is not None
 
     def _sources(self):
         found = [str(path) for path in _layout.examples().rglob('*.py')]
@@ -387,10 +399,17 @@ class TheNamesWeShipTests(unittest.TestCase):
             names = []
             for index, pattern in enumerate(self.PATTERNS):
                 for match in re.finditer(pattern, body):
-                    names += (re.findall(r'"([a-z0-9_]+)"', match.group(1))
+                    names += (re.findall(r'"([a-z0-9_:-]+)"', match.group(1))
                               if index == 2 else [match.group(1)])
+            from apkpy_lib import material_symbols
+            for match in re.finditer(self.THEME_SET, body):
+                try:
+                    material_symbols.check_set(match.group(1))
+                except ValueError:
+                    unknown.setdefault('icons=' + match.group(1), set()).add(
+                        os.path.relpath(path, str(_layout.ROOT)))
             for name in names:
-                if name and name not in catalogue \
+                if name and not self._known(name, catalogue) \
                         and not name.endswith(('svg', 'png')):
                     unknown.setdefault(name, set()).add(
                         os.path.relpath(path, str(_layout.ROOT)))

@@ -98,9 +98,13 @@ public final class %(klass)s {
     }
 
     /** Looks after every text in this window, including ones added later. */
+    private static final WeakHashMap<View, Boolean> WATCHED = new WeakHashMap<>();
+
     public static void watch(Window window) {
         if (window == null || !systemBoldIsForgotten()) return;
         final View root = window.getDecorView();
+        // Once a window: the tabs of a bottom bar share one, and each asks.
+        if (WATCHED.put(root, Boolean.TRUE) != null) return;
         root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             private int held;
 

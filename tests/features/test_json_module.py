@@ -14,6 +14,7 @@ the order they came in), so every dict written here has one key or goes
 through sort_keys=True.
 """
 
+import sys
 import unittest
 
 from test_classes import HEAD, TOOLING, _cpython, _generated
@@ -137,6 +138,9 @@ button("6", id="b6", command=lambda: out.set_value(json.dumps([field.get_value()
 '''
 
 
+@unittest.skipIf(sys.version_info[:2] < (3, 13),
+                 "CPython 3.13 words some json errors anew ('Illegal trailing comma "
+                 "before end of array'); the phone gives 3.13's")
 class TheJsonAnswersTests(unittest.TestCase):
     """The generated Java reads and writes what CPython reads and writes."""
 

@@ -24,7 +24,7 @@ _JSON_MODULE_JAVA = r'''
         int end = _apkpyJsonSkip(s, at[0]);
         if (end != s.length()) throw _apkpyJsonError(s, "Extra data", end);
         if (value instanceof org.json.JSONObject || value instanceof org.json.JSONArray) {
-            return value.toString();
+            return ApkpyValues.json(value);
         }
         if (value instanceof Double) {
             double d = (Double) value;
@@ -356,7 +356,7 @@ _JSON_MODULE_JAVA = r'''
             String t = String.valueOf(v);
             if (ApkpyValues.isObjectText(t)) {
                 throw new ApkpyValues.Raised("TypeError", "Object of type "
-                        + t.substring(10, t.indexOf(" object at 0x")) + " is not JSON serializable");
+                        + ApkpyValues.objectClass(t) + " is not JSON serializable");
             }
             _apkpyJsonQuote(out, t, ascii);
         }
@@ -778,7 +778,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            return _apkpyAdd(String.valueOf(a), String.valueOf(b));")
     lines.append("        }")
     lines.append("        if (a instanceof org.json.JSONArray && b instanceof org.json.JSONArray) {")
-    lines.append("            return _apkpyListConcat(a.toString(), b.toString());")
+    lines.append("            return _apkpyListConcat(ApkpyValues.json(a), ApkpyValues.json(b));")
     lines.append("        }")
     lines.append("        return _apkpyFromJson(a) + _apkpyFromJson(b);")
     lines.append("    }")
@@ -930,15 +930,15 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("")
     lines.append('    /** set(items), {a, b}, {x for ...}. */')
     lines.append('    private String _apkpySetOf(String items) {')
-    lines.append('        return _apkpySetOrder(_apkpySetUnique(_apkpySetItems(items))).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(_apkpySetUnique(_apkpySetItems(items))));')
     lines.append('    }')
     lines.append("")
     lines.append('    /** s.add(x): s with x, or s as it was. */')
     lines.append('    private String _apkpySetAdd(String set, Object item) {')
     lines.append('        org.json.JSONArray arr = _apkpySetItems(set);')
-    lines.append('        if (_apkpySetKeys(arr).contains(_apkpySetKey(item))) return arr.toString();')
+    lines.append('        if (_apkpySetKeys(arr).contains(_apkpySetKey(item))) return ApkpyValues.json(arr);')
     lines.append('        arr.put(item instanceof String ? _apkpyJsonOut((String) item) : item);')
-    lines.append('        return _apkpySetOrder(arr).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(arr));')
     lines.append('    }')
     lines.append("")
     lines.append('    /** s.discard(x) and s.remove(x) (KeyError when x is not there). */')
@@ -954,10 +954,10 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        if (!found && strict) {')
     lines.append('            org.json.JSONArray one = new org.json.JSONArray();')
     lines.append('            one.put(item instanceof String ? _apkpyJsonOut((String) item) : item);')
-    lines.append('            String shown = _apkpyShow(one.toString());')
+    lines.append('            String shown = _apkpyShow(ApkpyValues.json(one));')
     lines.append('            throw new ApkpyValues.Raised("KeyError", shown.substring(1, shown.length() - 1));')
     lines.append('        }')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** a | b: a's items, then b's that a does not have. */")
@@ -968,7 +968,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        for (int i = 0; i < more.length(); i++) {')
     lines.append('            if (keys.add(_apkpySetKey(more.opt(i)))) out.put(more.opt(i));')
     lines.append('        }')
-    lines.append('        return _apkpySetOrder(out).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(out));')
     lines.append('    }')
     lines.append("")
     lines.append('    /** a & b: CPython walks the smaller set (b when b is not a set). */')
@@ -981,7 +981,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        for (int i = 0; i < walk.length(); i++) {')
     lines.append('            if (keys.contains(_apkpySetKey(walk.opt(i)))) out.put(walk.opt(i));')
     lines.append('        }')
-    lines.append('        return _apkpySetOrder(out).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(out));')
     lines.append('    }')
     lines.append("")
     lines.append('    /** a - b. */')
@@ -992,7 +992,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        for (int i = 0; i < x.length(); i++) {')
     lines.append('            if (!keys.contains(_apkpySetKey(x.opt(i)))) out.put(x.opt(i));')
     lines.append('        }')
-    lines.append('        return _apkpySetOrder(out).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(out));')
     lines.append('    }')
     lines.append("")
     lines.append("    /** Counter(items) and Counter(mapping): each item and how many times it is")
@@ -1024,7 +1024,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('                    out.put(key, _apkpyCounterPlus(out.opt(key), Long.valueOf(1), sign));')
     lines.append('                }')
     lines.append('            }')
-    lines.append('            return out.toString();')
+    lines.append('            return ApkpyValues.json(out);')
     lines.append('        } catch (org.json.JSONException e) {')
     lines.append('            return start;')
     lines.append('        }')
@@ -1067,7 +1067,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        } catch (org.json.JSONException e) {')
     lines.append('            return "[]";')
     lines.append('        }')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** str() of a Counter: Counter({'tea': 2, 'jam': 1}), the most first. */")
@@ -1101,7 +1101,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        for (int i = 0; i < x.length(); i++) {')
     lines.append('            if (!keys.contains(_apkpySetKey(x.opt(i)))) out.put(x.opt(i));')
     lines.append('        }')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append('    /** a ^ b: CPython starts from b and adds or takes out each item of a. */')
@@ -1111,7 +1111,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        org.json.JSONArray out = new org.json.JSONArray();')
     lines.append('        for (int i = 0; i < y.length(); i++) if (!inA.contains(_apkpySetKey(y.opt(i)))) out.put(y.opt(i));')
     lines.append('        for (int i = 0; i < x.length(); i++) if (!inB.contains(_apkpySetKey(x.opt(i)))) out.put(x.opt(i));')
-    lines.append('        return _apkpySetOrder(out).toString();')
+    lines.append('        return ApkpyValues.json(_apkpySetOrder(out));')
     lines.append('    }')
     lines.append("")
     lines.append('    /** a <= b, a < b, a == b, a.isdisjoint(b) and the rest. */')
@@ -1134,7 +1134,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('    private String _apkpySetShow(String set) {')
     lines.append('        org.json.JSONArray arr = _apkpySetItems(set);')
     lines.append('        if (arr.length() == 0) return "set()";')
-    lines.append('        String shown = _apkpyShow(arr.toString());')
+    lines.append('        String shown = _apkpyShow(ApkpyValues.json(arr));')
     lines.append('        return "{" + shown.substring(1, shown.length() - 1) + "}";')
     lines.append('    }')
     lines.append("")
@@ -1150,7 +1150,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        org.json.JSONArray arr = _apkpySetItems(set);')
     lines.append('        if (arr.length() == 0) throw new ApkpyValues.Raised("KeyError", "\'pop from an empty set\'");')
     lines.append('        arr.remove(0);')
-    lines.append('        return arr.toString();')
+    lines.append('        return ApkpyValues.json(arr);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** a + b com um lado que _apkpyArith deu (um numero, ou um texto ou uma")
@@ -1235,7 +1235,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("                    throw new ApkpyValues.Raised(\"TypeError\", \"can't multiply sequence by non-int of type '\" + name + \"'\");")
     lines.append("                }")
     lines.append("                boolean list = seq instanceof org.json.JSONArray;")
-    lines.append("                return _apkpyRepeat(list ? seq.toString() : (String) seq, (Long) times, list);")
+    lines.append("                return _apkpyRepeat(list ? ApkpyValues.json(seq) : (String) seq, (Long) times, list);")
     lines.append("            }")
     lines.append("        }")
     lines.append("        if (!xNum || !yNum) {")
@@ -1452,7 +1452,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            out.put(arr.opt(i));')
     lines.append('        }')
     lines.append('        if (at == n) out.put(_apkpyStored(value));')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** lista.remove(v): o primeiro igual; nenhum e' o ValueError do Python. */")
@@ -1461,7 +1461,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        for (int i = 0; i < arr.length(); i++) {')
     lines.append('            if (_apkpyEq(arr.opt(i), value)) {')
     lines.append('                arr.remove(i);')
-    lines.append('                return arr.toString();')
+    lines.append('                return ApkpyValues.json(arr);')
     lines.append('            }')
     lines.append('        }')
     lines.append('        throw new ApkpyValues.Raised("ValueError", "list.remove(x): x not in list");')
@@ -1473,7 +1473,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        org.json.JSONArray arr = _apkpyListArg(json, "extend");')
     lines.append('        org.json.JSONArray more = _apkpyItems(items);')
     lines.append('        for (int i = 0; i < more.length(); i++) arr.put(more.opt(i));')
-    lines.append('        return arr.toString();')
+    lines.append('        return ApkpyValues.json(arr);')
     lines.append('    }')
     lines.append("")
     lines.append('    /** sort() e sorted(): estavel, como o do Python, tambem ao contrario. */')
@@ -1486,7 +1486,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('                return reverse ? _apkpyCmp(y, x) : _apkpyCmp(x, y);')
     lines.append('            }')
     lines.append('        });')
-    lines.append('        return new org.json.JSONArray(items).toString();')
+    lines.append('        return ApkpyValues.json(new org.json.JSONArray(items));')
     lines.append('    }')
     lines.append("")
     lines.append("    /** sorted(xs, key=...) e xs.sort(key=...): os itens pela ordem das chaves,")
@@ -1506,7 +1506,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        });')
     lines.append('        org.json.JSONArray out = new org.json.JSONArray();')
     lines.append('        for (Integer i : order) out.put(arr.opt(i));')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** A chave de um abs()/round()/sum() como o numero que e': o texto de um")
@@ -1541,7 +1541,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        org.json.JSONArray arr = _apkpyListArg(json, "reverse");')
     lines.append('        org.json.JSONArray out = new org.json.JSONArray();')
     lines.append('        for (int i = arr.length() - 1; i >= 0; i--) out.put(arr.opt(i));')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append('    private String _apkpyClear(String json) {')
@@ -1559,16 +1559,16 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('                org.json.JSONObject obj = new org.json.JSONObject(text);')
     lines.append('                if (!obj.has(key)) {')
     lines.append('                    if (!hasFallback) throw new ApkpyValues.Raised("KeyError", _apkpyRepr(String.valueOf(key)));')
-    lines.append('                    return value ? _apkpyFromJson(fallback) : obj.toString();')
+    lines.append('                    return value ? _apkpyFromJson(fallback) : ApkpyValues.json(obj);')
     lines.append('                }')
     lines.append('                Object item = obj.remove(key);')
-    lines.append('                return value ? _apkpyFromJson(item) : obj.toString();')
+    lines.append('                return value ? _apkpyFromJson(item) : ApkpyValues.json(obj);')
     lines.append('            }')
     lines.append('            if (shape == 91 && !hasFallback) {')
     lines.append('                org.json.JSONArray arr = new org.json.JSONArray(text);')
     lines.append('                if (arr.length() == 0) throw new ApkpyValues.Raised("IndexError", "pop from empty list");')
     lines.append('                Object item = arr.remove(_apkpyListIndex(arr.length(), key, "pop index out of range"));')
-    lines.append('                return value ? _apkpyFromJson(item) : arr.toString();')
+    lines.append('                return value ? _apkpyFromJson(item) : ApkpyValues.json(arr);')
     lines.append('            }')
     lines.append('        } catch (org.json.JSONException e) {')
     lines.append('            throw new IllegalArgumentException(e.getMessage());')
@@ -1669,7 +1669,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        org.json.JSONArray keys = _apkpyKeys(obj.toString());')
     lines.append('        org.json.JSONArray out = new org.json.JSONArray();')
     lines.append('        for (int i = 0; i < keys.length(); i++) out.put(obj.opt(keys.optString(i)));')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append('    private String _apkpyPairs(String json) {')
@@ -1682,7 +1682,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            pair.put(obj.opt(keys.optString(i)));')
     lines.append('            out.put(pair);')
     lines.append('        }')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append('    /** d.update(outro): as chaves do outro por cima, as novas no fim. */')
@@ -1695,7 +1695,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('        } catch (org.json.JSONException e) {')
     lines.append('            throw new IllegalArgumentException(e.getMessage());')
     lines.append('        }')
-    lines.append('        return obj.toString();')
+    lines.append('        return ApkpyValues.json(obj);')
     lines.append('    }')
     lines.append("")
     lines.append('    /** O texto em pontos de codigo: as posicoes que o Python conta. */')
@@ -1802,7 +1802,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            }')
     lines.append('        }')
     lines.append('        if (start < n) out.put(t.substring(start));')
-    lines.append('        return out.toString();')
+    lines.append('        return ApkpyValues.json(out);')
     lines.append('    }')
     lines.append("")
     lines.append("    /** isalpha, isdigit, ... por ponto de codigo, como o Python; vazio e' falso")
@@ -1882,7 +1882,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            org.json.JSONArray arr = _apkpyListArg(s, "__mul__");')
     lines.append('            org.json.JSONArray out = new org.json.JSONArray();')
     lines.append('            for (long k = 0; k < n; k++) for (int i = 0; i < arr.length(); i++) out.put(arr.opt(i));')
-    lines.append('            return out.toString();')
+    lines.append('            return ApkpyValues.json(out);')
     lines.append('        }')
     lines.append('        StringBuilder out = new StringBuilder();')
     lines.append('        for (long k = 0; k < n; k++) out.append(s);')
@@ -1922,7 +1922,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            if (list) picked.put(arr.opt((int) i));')
     lines.append('            else out.appendCodePoint(cp[(int) i]);')
     lines.append('        }')
-    lines.append('        return list ? picked.toString() : out.toString();')
+    lines.append('        return list ? ApkpyValues.json(picked) : out.toString();')
     lines.append('    }')
     lines.append("")
     lines.append('    /** format(valor, spec) com a mini-linguagem do Python:')
@@ -2171,7 +2171,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append('            for (int i = 0; i < arr.length(); i++) {')
     lines.append('                if (i > 0) out.append(", ");')
     lines.append('                Object item = arr.opt(i);')
-    lines.append('                out.append(item instanceof org.json.JSONArray ? _apkpyShowTuple(item.toString()) : _apkpyShowItem(item));')
+    lines.append('                out.append(item instanceof org.json.JSONArray ? _apkpyShowTuple(ApkpyValues.json(item)) : _apkpyShowItem(item));')
     lines.append('            }')
     lines.append("            return out.append(']').toString();")
     lines.append('        } catch (Exception ignored) {')
@@ -2378,7 +2378,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("        }")
     lines.append("        // flags.append(n > 2): the app's True goes in as JSON true, not the word.")
     lines.append("        arr.put(value instanceof String ? _apkpyJsonOut((String) value) : value);")
-    lines.append("        return arr.toString();")
+    lines.append("        return ApkpyValues.json(arr);")
     lines.append("    }")
     lines.append("")
     lines.append("    /** lista[i], com o índice negativo do Python. Fora dos limites")
@@ -2415,7 +2415,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("        int end = _apkpySliceEdge(to, size, size);")
     lines.append("        org.json.JSONArray out = new org.json.JSONArray();")
     lines.append("        for (int i = start; i < end; i++) out.put(arr.opt(i));")
-    lines.append("        return out.toString();")
+    lines.append("        return ApkpyValues.json(out);")
     lines.append("    }")
     lines.append("")
     lines.append("    /** v[a:b] quando o codigo nao diz o que v e': lista se for JSON de")
@@ -2560,6 +2560,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("    private boolean _apkpyTruthy(Object v) {")
     lines.append("        if (v == null || v == ApkpyValues.NONE || v == ApkpyValues.FALSE) return false;")
     lines.append("        if (v == ApkpyValues.ZERO || v == ApkpyValues.ZERO_FLOAT) return false;")
+    lines.append("        if (v == ApkpyValues.EMPTY_LIST || v == ApkpyValues.EMPTY_DICT) return false;")
     lines.append("        if (v instanceof Boolean) return (Boolean) v;")
     lines.append("        if (v instanceof Number) return ((Number) v).doubleValue() != 0;")
     lines.append("        if (v == org.json.JSONObject.NULL) return false;")
@@ -2586,6 +2587,10 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            // d.get(\"cake\") or \"out\": a 0 from JSON is false, as in Python.")
     lines.append("            return (v instanceof Double || v instanceof Float) ? ApkpyValues.ZERO_FLOAT : ApkpyValues.ZERO;")
     lines.append("        }")
+    lines.append("        if (v instanceof org.json.JSONArray && ((org.json.JSONArray) v).length() == 0) return ApkpyValues.EMPTY_LIST;")
+    lines.append("        if (v instanceof org.json.JSONObject && ((org.json.JSONObject) v).length() == 0) return ApkpyValues.EMPTY_DICT;")
+    lines.append("        // A list or a dict inside one: its whole floats keep their .0.")
+    lines.append("        if (v instanceof org.json.JSONArray || v instanceof org.json.JSONObject) return ApkpyValues.json(v);")
     lines.append("        return String.valueOf(v);")
     lines.append("    }")
     lines.append("")
@@ -2596,6 +2601,8 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("        if (v == ApkpyValues.NONE) return org.json.JSONObject.NULL;")
     lines.append("        if (v == ApkpyValues.ZERO) return Long.valueOf(0);")
     lines.append("        if (v == ApkpyValues.ZERO_FLOAT) return Double.valueOf(0);")
+    lines.append("        if (v == ApkpyValues.EMPTY_LIST) return new org.json.JSONArray();")
+    lines.append("        if (v == ApkpyValues.EMPTY_DICT) return new org.json.JSONObject();")
     lines.append("        return v;")
     lines.append("    }")
     lines.append("")
@@ -2611,13 +2618,13 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("                org.json.JSONArray arr = new org.json.JSONArray(text.isEmpty() ? \"[]\" : text);")
     lines.append("                int i = _apkpyListIndex(arr.length(), key, \"list assignment index out of range\");")
     lines.append("                arr.put(i, aug ? _apkpyKeepNumber(arr.opt(i), value) : value);")
-    lines.append("                return arr.toString();")
+    lines.append("                return ApkpyValues.json(arr);")
     lines.append("            }")
     lines.append("            if (shape == 123) {")
     lines.append("                org.json.JSONObject obj = new org.json.JSONObject(text.isEmpty() ? \"{}\" : text);")
     lines.append("                if (aug && !obj.has(key)) throw new ApkpyValues.Raised(\"KeyError\", _apkpyRepr(String.valueOf(key)));")
     lines.append("                obj.put(key, aug ? _apkpyKeepNumber(obj.opt(key), value) : value);")
-    lines.append("                return obj.toString();")
+    lines.append("                return ApkpyValues.json(obj);")
     lines.append("            }")
     lines.append("        } catch (org.json.JSONException e) {")
     lines.append("            throw new IllegalArgumentException(e.getMessage());")
@@ -2634,13 +2641,13 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            if (shape == 91) {")
     lines.append("                org.json.JSONArray arr = new org.json.JSONArray(text.isEmpty() ? \"[]\" : text);")
     lines.append("                arr.remove(_apkpyListIndex(arr.length(), key, \"list assignment index out of range\"));")
-    lines.append("                return arr.toString();")
+    lines.append("                return ApkpyValues.json(arr);")
     lines.append("            }")
     lines.append("            if (shape == 123) {")
     lines.append("                org.json.JSONObject obj = new org.json.JSONObject(text.isEmpty() ? \"{}\" : text);")
     lines.append("                if (!obj.has(key)) throw new ApkpyValues.Raised(\"KeyError\", _apkpyRepr(String.valueOf(key)));")
     lines.append("                obj.remove(key);")
-    lines.append("                return obj.toString();")
+    lines.append("                return ApkpyValues.json(obj);")
     lines.append("            }")
     lines.append("        } catch (org.json.JSONException e) {")
     lines.append("            throw new IllegalArgumentException(e.getMessage());")
@@ -2683,7 +2690,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            throw new ApkpyValues.Raised(\"ValueError\", \"not enough values to unpack (expected \"")
     lines.append("                    + (star ? \"at least \" : \"\") + (before + after) + \", got \" + n + \")\");")
     lines.append("        }")
-    lines.append("        return items.toString();")
+    lines.append("        return ApkpyValues.json(items);")
     lines.append("    }")
     lines.append("")
     lines.append("    /** lista + lista: uma lista so'. Colar os dois JSON dava")
@@ -2699,7 +2706,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            }")
     lines.append("            for (int i = 0; i < arr.length(); i++) out.put(arr.opt(i));")
     lines.append("        }")
-    lines.append("        return out.toString();")
+    lines.append("        return ApkpyValues.json(out);")
     lines.append("    }")
     lines.append("")
     lines.append("    /** texto.split(sep, maxsplit) com as regras do Python: o separador")
@@ -2723,7 +2730,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            }")
     lines.append("            while (i < n && _apkpyIsSpace(s.charAt(i))) i++;")
     lines.append("            if (i < n) out.put(s.substring(i));")
-    lines.append("            return out.toString();")
+    lines.append("            return ApkpyValues.json(out);")
     lines.append("        }")
     lines.append("        if (sep.isEmpty()) throw new ApkpyValues.Raised(\"ValueError\", \"empty separator\");")
     lines.append("        int from = 0;")
@@ -2734,7 +2741,7 @@ def _emit_json_build_helpers(lines, ctx=""):
     lines.append("            from = at + sep.length();")
     lines.append("        }")
     lines.append("        out.put(s.substring(from));")
-    lines.append("        return out.toString();")
+    lines.append("        return ApkpyValues.json(out);")
     lines.append("    }")
     lines.append("")
     lines.append("    /** str.isspace do Python. O isWhitespace do Java deixa de fora o")
@@ -3294,7 +3301,7 @@ _VALUES_TYPES_JAVA = r'''
     public static String pyType(String v) {
         if (v == TRUE || v == FALSE) return "bool";
         if (v == null || v == NONE) return "NoneType";
-        if (isObjectText(v)) return v.substring(10, v.indexOf(" object at 0x"));
+        if (isObjectText(v)) return objectClass(v);
         if (v == ZERO) return "int";
         if (v == ZERO_FLOAT) return "float";
         // 91 and 123 are [ and the opening brace: one loose in a string would
@@ -3316,17 +3323,49 @@ _VALUES_TYPES_JAVA = r'''
     /** str(v): the words of True, False, None and a 0 read from JSON, as text
      *  of its own -- not the app's value, which a list or JSON would read back. */
     public static String text(String v) {
-        if (v == TRUE || v == FALSE || v == NONE || v == ZERO || v == ZERO_FLOAT) {
+        if (v == TRUE || v == FALSE || v == NONE || v == ZERO || v == ZERO_FLOAT
+                || v == EMPTY_LIST || v == EMPTY_DICT) {
             return new String(v);
         }
         return v;
     }
 
+    /** A value the source says is a list or a dict. Empty, it becomes the
+     *  app's own empty one, so a function that receives it can tell it from
+     *  the text "[]": that text is true in an if, and the empty list is not. */
+    public static String container(String v) {
+        if ("[]".equals(v)) return EMPTY_LIST;
+        if ("{}".equals(v)) return EMPTY_DICT;
+        return v;
+    }
+
+    /** The same for a value the source says is a number: 0 is false in an if,
+     *  and the text "0" a person typed is true. */
+    public static String number(String v) {
+        if ("0".equals(v)) return ZERO;
+        if ("0.0".equals(v)) return ZERO_FLOAT;
+        return v;
+    }
+
     /** An object of one of the app's classes: the text CPython shows for it,
-     *  <__main__.Task object at 0x...>, which is how ApkpyObjects keeps it. */
+     *  <__main__.Task object at 0x...>, which is how ApkpyObjects keeps it. A
+     *  class of a helper file has that module's name: <helpers.Task ...>. */
     public static boolean isObjectText(String v) {
-        return v != null && v.startsWith("<__main__.") && v.endsWith(">")
-                && v.indexOf(" object at 0x") > 10;
+        if (v == null || !v.startsWith("<") || !v.endsWith(">")) return false;
+        int at = v.indexOf(" object at 0x");
+        int dot = at < 0 ? -1 : v.lastIndexOf('.', at);
+        if (dot < 2 || dot > at - 2) return false;
+        for (int i = 1; i < at; i++) {
+            char c = v.charAt(i);
+            if (i != dot && c != '_' && !Character.isLetterOrDigit(c)) return false;
+        }
+        return true;
+    }
+
+    /** The class of an object's text: Task in <__main__.Task object at 0x...>. */
+    public static String objectClass(String v) {
+        int at = v.indexOf(" object at 0x");
+        return v.substring(v.lastIndexOf('.', at) + 1, at);
     }
 
     /** isinstance(v, (a, b)): bool counts as int, as in Python. */
@@ -3334,6 +3373,66 @@ _VALUES_TYPES_JAVA = r'''
         String type = pyType(v);
         String all = "," + names + ",";
         return all.contains("," + type + ",") || ("bool".equals(type) && all.contains(",int,"));
+    }
+
+    /** The JSON text a list or a dict is kept as. org.json writes the float
+     *  1.0 as 1, which reads back as an int: [1.0] showed [1], and x[0] + 1
+     *  gave 2. Here a whole float keeps its .0, as Python keeps it; anything
+     *  else is written as org.json writes it. null for what org.json refuses
+     *  (NaN), as its toString() answers. */
+    public static String json(Object v) {
+        StringBuilder out = new StringBuilder();
+        try {
+            jsonWrite(out, v);
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+        return out.toString();
+    }
+
+    private static void jsonWrite(StringBuilder out, Object v) throws org.json.JSONException {
+        if (v instanceof org.json.JSONArray) {
+            org.json.JSONArray arr = (org.json.JSONArray) v;
+            out.append('[');
+            for (int i = 0; i < arr.length(); i++) {
+                if (i > 0) out.append(',');
+                jsonWrite(out, arr.opt(i));
+            }
+            out.append(']');
+        } else if (v instanceof org.json.JSONObject) {
+            org.json.JSONObject obj = (org.json.JSONObject) v;
+            out.append((char) 123);
+            java.util.Iterator<String> keys = obj.keys();
+            boolean first = true;
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (!first) out.append(',');
+                first = false;
+                out.append(org.json.JSONObject.quote(key)).append(':');
+                jsonWrite(out, obj.opt(key));
+            }
+            out.append((char) 125);
+        } else if (v == null || v == org.json.JSONObject.NULL) {
+            out.append("null");
+        } else if (v instanceof Boolean) {
+            out.append(((Boolean) v).booleanValue() ? "true" : "false");
+        } else if (v instanceof String) {
+            out.append(org.json.JSONObject.quote((String) v));
+        } else if (v instanceof Double || v instanceof Float || v instanceof java.math.BigDecimal) {
+            // A BigDecimal is how the desktop's org.json reads 1.0 (Android's
+            // reads a Double): a float of the JSON either way.
+            double d = ((Number) v).doubleValue();
+            if (d == Math.rint(d) && Math.abs(d) < 1e16) {
+                out.append(d == 0 && 1 / d < 0 ? "-0.0" : Long.toString((long) d) + ".0");
+            } else {
+                out.append(org.json.JSONObject.numberToString(Double.valueOf(d)));
+            }
+        } else if (v instanceof Number) {
+            out.append(org.json.JSONObject.numberToString((Number) v));
+        } else {
+            String one = new org.json.JSONArray().put(v).toString();
+            out.append(one, 1, one.length() - 1);
+        }
     }
 
     /** True, once the value has been worked out: a call is still made. */
@@ -3382,13 +3481,16 @@ def _generate_values_java(package):
 /** None, True and False as values of the app. new String() keeps each one an
  *  object of its own: "False" typed into a field is not ApkpyValues.FALSE.
  *  ZERO is a 0 read from JSON: false in an if, where the "0" a person typed
- *  is true, as in Python. */
+ *  is true, as in Python. EMPTY_LIST and EMPTY_DICT are the same for an empty
+ *  list or dict: the text "[]" a person typed is true. */
 public final class ApkpyValues {{
     public static final String NONE = new String("None");
     public static final String TRUE = new String("True");
     public static final String FALSE = new String("False");
     public static final String ZERO = new String("0");
     public static final String ZERO_FLOAT = new String("0.0");
+    public static final String EMPTY_LIST = new String("[]");
+    public static final String EMPTY_DICT = new String("{{}}");
 {_values_errors_java()}{_VALUES_NUMBERS_JAVA}{_VALUES_PRINT_JAVA}{_VALUES_TYPES_JAVA}
     private ApkpyValues() {{ }}
 }}

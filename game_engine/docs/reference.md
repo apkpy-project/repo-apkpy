@@ -182,7 +182,7 @@ A long list, or a grid with columns > 1. Only the rows that fit exist, used agai
 | `columns` | int | 1 |  |
 | `gap` | number | 0 |  |
 | `pivot` | pair | (0, 0) |  |
-| `bar_color` | color | '#ffffff80' |  |
+| `bar_color` | color | '#80ffffff' |  |
 | `layer` | int | 0 |  |
 | `order` | int | 0 |  |
 
@@ -358,6 +358,7 @@ Runs actions when this entity starts touching another with the tag, from a side 
 | `tag` | string | '' |  |
 | `actions` | actions | () |  |
 | `side` | enum (any, top, bottom, sides) | 'any' |  |
+| `again` | number | 0 | seconds: while they keep touching, the actions run again this often (lava, a fire); 0: once |
 
 ### PlatformerController
 
@@ -376,12 +377,13 @@ Run and jump (needs Body with gravity and a Collider). Keys: arrows/A/D, space/u
 
 `TopDownController()`
 
-Moves towards the finger while it is down, else with the arrow keys; axis x / y / both.
+Moves towards the finger while it is down, else with the arrow keys (or a Joystick); axis x / y / both. input="tilt": the phone tilted (the arrows on a PC).
 
 | Parameter | Type | Default | |
 |---|---|---|---|
 | `speed` | number | 200 |  |
 | `axis` | enum (both, x, y) | 'both' |  |
+| `input` | enum (auto, keys, tilt) | 'auto' | auto: finger, keys and joystick; keys: not the finger; tilt: tilting the phone (arrows on a PC) |
 | `pointer` | bool | True |  |
 | `clamp` | bool | True |  |
 | `margin` | number | 16 |  |
@@ -390,7 +392,7 @@ Moves towards the finger while it is down, else with the arrow keys; axis x / y 
 
 `Follow()`
 
-Moves towards the entity called target, or the nearest with tag.
+Moves towards the entity called target, or the nearest with tag; with range, only when it is that close.
 
 | Parameter | Type | Default | |
 |---|---|---|---|
@@ -398,6 +400,7 @@ Moves towards the entity called target, or the nearest with tag.
 | `tag` | string | '' |  |
 | `speed` | number | 80 |  |
 | `stop` | number | 4 |  |
+| `range` | number | 0 | follows only while it is this close (an enemy that wakes up); 0: always |
 
 ### Patrol
 
@@ -579,6 +582,87 @@ Walks one tile at a time (arrows/WASD, TouchButton keys, or tapping a cell). A s
 | `tap` | bool | True | walk to a tapped cell (set False with on-screen buttons) |
 | `block` | strings | (solid) | tags of the entities it cannot walk through |
 
+### Health
+
+`Health(hp)`
+
+Hit points: damage() takes them, heal() gives them back. After a hit it is safe for a moment and blinks. With var="lives" the points are that game variable (they go from level to level, the HUD shows {lives}). At 0: the on_death actions, or it is destroyed.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `hp` | number | 3 | the points it starts with |
+| `max` | number | 0 | the most heal() gives; 0: hp |
+| `var` | string | '' | a game variable that holds the points, such as lives |
+| `invulnerable` | number | 0.5 | seconds after a hit with no more damage |
+| `blink` | bool | True | blinks while it cannot be hurt |
+| `on_hurt` | actions | () | after a hit that leaves points (other: who hit) |
+| `on_death` | actions | () | at 0 points (other: who hit); none: it is destroyed |
+
+### Shooter
+
+`Shooter(bullet)`
+
+Fires copies of an entity (a bullet): every few seconds, the way of direction or at the nearest entity tagged aim; with key, only while that key or TouchButton is held. The bullet moves by its Body (no gravity) or a Mover.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `bullet` | entity | required | what it fires: a prefab, such as bullet() |
+| `every` | number | 0.5 | seconds between shots |
+| `speed` | number | 200 | of the bullet, units per second |
+| `direction` | pair | (0, -1) | (x, y): (0, -1) up, (1, 0) right |
+| `aim` | string | '' | a tag: shoots at the nearest with it (instead of direction) |
+| `range` | number | 0 | with aim: only when it is this close; 0: any distance |
+| `key` | string | '' | only while this key is held (space, or a TouchButton's); empty: by itself |
+| `face` | bool | False | the way the Sprite looks: flip_x turns the direction |
+| `turn` | bool | False | the bullet points the way it goes (draw it pointing right) |
+| `delay` | number | 0 | seconds before the first shot |
+| `offset` | pair | (0, 0) | where the bullet appears, from the shooter |
+| `sound` | sound | - | played on each shot |
+| `volume` | number | 1 |  |
+
+### Talk
+
+`Talk(lines)`
+
+A character that talks: its lines, one after another, in a box at the bottom of the screen; a tap shows the next. start: tap (tap the character), near (the player comes close) or scene (when the scene starts). The world stops while it talks.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `lines` | strings | required | what it says, one text per box; {vars} and [c=#ff0]colours[/c] work |
+| `start` | enum (tap, near, scene) | 'tap' |  |
+| `who` | string | 'player' | the tag of who it talks to (near, and how close a tap must be) |
+| `range` | number | 32 | how close who has to be |
+| `on_end` | actions | () | after the last line: give a key, open a door, go to a scene |
+| `again` | bool | True | talks again the next time; False: once |
+| `pause` | bool | True | the world stops while it talks |
+| `speed` | number | 40 | letters per second; 0: the whole line at once |
+| `size` | number | 10 |  |
+| `color` | color | '#ffffff' |  |
+| `box` | color | '#20242c' |  |
+| `line` | color | '#e8e8e8' | the box's border |
+| `layer` | int | 50 |  |
+
+### Icons
+
+`Icons(var, image)`
+
+One picture per unit of a game variable, in a row: hearts for lives, keys picked up, bullets left. With empty, what it no longer has shows that picture.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `var` | string | required | the game variable it counts, such as lives |
+| `image` | image | required |  |
+| `frame` | frame | - | with a sheet or an atlas: which frame |
+| `empty` | image | - | the picture of what it no longer has (an empty heart) |
+| `empty_frame` | frame | - | with a sheet or an atlas: which frame |
+| `max` | int | 0 | how many places; 0: the most it has had |
+| `gap` | number | 2 |  |
+| `pivot` | pair | (0, 0.5) | (0, 0.5): the row starts at the entity |
+| `alpha` | number | 1 |  |
+| `layer` | int | 0 |  |
+| `order` | int | 0 |  |
+| `filter` | enum (nearest, linear) | 'nearest' |  |
+
 ### TouchButton
 
 `TouchButton(key)`
@@ -590,6 +674,49 @@ An on-screen button (ui=True entity with a Shape/Sprite) that holds a key: left,
 | `key` | string | required |  |
 | `radius` | number | 0 |  |
 | `size` | pair | (0, 0) |  |
+
+### Joystick
+
+`Joystick()`
+
+An analog stick on the screen (ui=True entity, at its centre): the thumb drags the knob, and the controllers read it as the arrows, with every speed in between. Draws itself.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `radius` | number | 48 | the ring; it takes the thumb from a little outside it |
+| `color` | color | '#ffffff' |  |
+| `alpha` | number | 0.5 |  |
+| `dead_zone` | number | 0.15 | the middle that counts as still, 0..1 of the radius |
+| `layer` | int | 0 |  |
+
+### OnSwipe
+
+`OnSwipe(direction, *actions)`
+
+Runs actions when a finger swipes across the screen: left, right, up, down or any (once per touch; not from a finger on a button).
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `direction` | enum (any, left, right, up, down) | 'any' |  |
+| `actions` | actions | () |  |
+| `distance` | number | 30 | how far the finger travels, in units of the game's size |
+| `time` | number | 0.5 | within how many seconds |
+
+### Parallax
+
+`Parallax(image)`
+
+A background that moves slower than the camera: factor 0 stays on the screen (a sky), 1 moves with the world. Its top-left corner is at the entity; it repeats to cover the screen. Behind the world (layer -100); 2D scenes.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `image` | image | required | assets.image(...) (a whole image, not a frame of an atlas) |
+| `factor` | number | 0.5 | 0: still on the screen; 0.5: half the camera's pace; 1: with the world |
+| `repeat` | enum (x, y, both, none) | 'x' |  |
+| `layer` | int | -100 |  |
+| `order` | int | 0 |  |
+| `alpha` | number | 1 |  |
+| `filter` | enum (linear, nearest) | 'linear' | nearest for pixel art |
 
 ## Actions
 
@@ -682,6 +809,38 @@ Puts an entity back where it entered the scene, stopped.
 |---|---|---|---|
 | `target` | enum (self, other) | 'self' |  |
 
+### damage
+
+`damage(amount, target)`
+
+Takes points from a Health (by default the one touched: spikes, a bullet, an enemy). Not while it is safe after the last hit.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `amount` | number | 1 |  |
+| `target` | enum (other, self) | 'other' |  |
+
+### heal
+
+`heal(amount, target)`
+
+Gives points back to a Health, up to its max (by default the one touched: a heart to pick up).
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `amount` | number | 1 |  |
+| `target` | enum (other, self) | 'other' |  |
+
+### checkpoint
+
+`checkpoint(target)`
+
+From now on, respawn() brings the target (by default the one touched) back here.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `target` | enum (other, self) | 'other' |  |
+
 ### deflect
 
 `deflect(angle, target)`
@@ -692,6 +851,49 @@ Sends a Body away from what it touched, turned by where it touched it: straight 
 |---|---|---|---|
 | `angle` | number | 60 | degrees from straight, at the very end of what it touched |
 | `target` | enum (self, other) | 'self' |  |
+
+### shake
+
+`shake(strength, seconds)`
+
+The world shakes (the interface stays still), less and less: a hit, an explosion, a landing.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `strength` | number | 4 | how far it moves at first, in units of the game's size |
+| `seconds` | number | 0.3 |  |
+
+### flash
+
+`flash(color, seconds)`
+
+The whole screen in a colour, fading out: white for a hit, red for a hurt. "#80ffffff" (alpha first) is half as strong.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `color` | color | '#ffffff' |  |
+| `seconds` | number | 0.2 |  |
+
+### slow_motion
+
+`slow_motion(factor, seconds)`
+
+Time runs slower for a while (physics, timers, animations, scripts' dt): factor 0.3 is a third of the speed. The finger and the effects keep the real time.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `factor` | number | 0.3 | 0.05 to 1 |
+| `seconds` | number | 1 | of real time |
+
+### vibrate
+
+`vibrate(ms)`
+
+The phone vibrates (a PC does nothing). The game asks for the VIBRATE permission only when it uses this.
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `ms` | number | 40 | milliseconds, 5000 at most |
 
 ### exit_game
 
@@ -726,6 +928,17 @@ Adds to a number in the store shared with the app (game_get); var="score" adds t
 | `amount` | number | 1 |  |
 | `var` | string | - |  |
 
+### store_max
+
+`store_max(key, var)`
+
+Keeps the best: the number in the store becomes the variable's value only if that is bigger (a high score the app shows).
+
+| Parameter | Type | Default | |
+|---|---|---|---|
+| `key` | string | required |  |
+| `var` | string | required |  |
+
 ### store_set
 
 `store_set(key, value)`
@@ -752,7 +965,7 @@ Runs the actions after it only when the condition holds now, as in when(...): "k
 
 A `class Name(Script)` in `game/main.py` is translated to Java by the build (never run). Fields are annotated (`speed: float = 200.0`) and can be set where the script is used (`Ship(speed=240.0)`). Methods: `on_start(self)`, `update(self, dt: float)`, `on_collide(self, other: Entity, side: str)`, `on_tap(self)`, `on_destroy(self)`, and your own (annotated).
 
-Types: `Animator`, `Bar`, `Billboard`, `Body`, `Button`, `Canvas`, `Entity`, `GridController`, `Image`, `Keyboard`, `Panel`, `Prefab`, `Props`, `ScrollList`, `Shape`, `Slider`, `Sound`, `Sprite`, `Tabs`, `Text`, `Toggle`, `bool`, `float`, `int`, `str`, `void`, and the game's own `@dataclass` classes.
+Types: `Animator`, `Bar`, `Billboard`, `Body`, `Button`, `Canvas`, `Entity`, `GridController`, `Health`, `Image`, `Keyboard`, `Panel`, `Prefab`, `Props`, `ScrollList`, `Shape`, `Slider`, `Sound`, `Sprite`, `Tabs`, `Talk`, `Text`, `Toggle`, `bool`, `float`, `int`, `str`, `void`, and the game's own `@dataclass` classes.
 
 Python built-ins: `len`, `abs`, `min`, `max`, `round`, `int`, `float`, `str`, `range`, `print`; lists (`append`, `pop`, `insert`, `remove`, `clear`, `[i]`, `[-1]`, `len`), dicts with `str` keys (`[k]`, `get`, `keys`, `values`, `pop`, `clear`, `in`, `for k in d`, in insertion order), f-strings, `math` and `random` (seeded: the same game every run).
 
@@ -795,6 +1008,8 @@ Every `.py` file under `game/` is a module: `from game.x.y import name` or `impo
 | `Entity` (and `self`) | `text` | Text | read |
 | `Entity` (and `self`) | `animator` | Animator | read |
 | `Entity` (and `self`) | `canvas` | Canvas | read |
+| `Entity` (and `self`) | `health` | Health | read |
+| `Entity` (and `self`) | `talk` | Talk | read |
 | `Body` | `vx` | float | read and write |
 | `Body` | `vy` | float | read and write |
 | `Body` | `gravity` | float | read and write |
@@ -871,6 +1086,11 @@ Every `.py` file under `game/` is a module: `from game.x.y import name` or `impo
 | `Canvas` | `pointer_x` | int | read |
 | `Canvas` | `pointer_y` | int | read |
 | `Canvas` | `changed` | bool | read |
+| `Health` | `hp` | float | read |
+| `Health` | `max` | float | read and write |
+| `Health` | `dead` | bool | read |
+| `Health` | `safe` | bool | read |
+| `Talk` | `talking` | bool | read |
 | `GridController` | `arrivals` | int | read |
 | `GridController` | `walking` | bool | read |
 | `GridController` | `speed` | float | read and write |
@@ -901,6 +1121,10 @@ Every `.py` file under `game/` is a module: `from game.x.y import name` or `impo
 | `game.add` | `(str, float) -> void` |
 | `game.open_app` | `(str) -> void` |
 | `game.goto` | `(str, str = None, float = 0.0) -> void` |
+| `game.shake` | `(float, float = 0.3) -> void` |
+| `game.flash` | `(str, float = 0.2) -> void` |
+| `game.slow_motion` | `(float, float = 1.0) -> void` |
+| `game.vibrate` | `(float = 40.0) -> void` |
 | `entity.child` | `(str) -> Entity` |
 | `scrolllist.refresh` | `() -> void` |
 | `scrolllist.scroll_to` | `(int) -> void` |
@@ -911,6 +1135,9 @@ Every `.py` file under `game/` is a module: `from game.x.y import name` or `impo
 | `sprite.set_image` | `(str) -> void` |
 | `billboard.set_image` | `(str) -> void` |
 | `gridcontroller.stop` | `() -> void` |
+| `health.damage` | `(float) -> void` |
+| `health.heal` | `(float) -> void` |
+| `talk.begin` | `() -> void` |
 | `canvas.set` | `(int, int, str) -> void` |
 | `canvas.get` | `(int, int) -> str` |
 | `canvas.fill` | `(str) -> void` |
@@ -934,6 +1161,8 @@ Every `.py` file under `game/` is a module: `from game.x.y import name` or `impo
 | `game.text` | `(str) -> str` |
 | `input.axis_x` | `() -> float` |
 | `input.axis_y` | `() -> float` |
+| `input.tilt_x` | `() -> float` |
+| `input.tilt_y` | `() -> float` |
 | `input.key_down` | `(str) -> bool` |
 | `input.key_pressed` | `(str) -> bool` |
 | `input.pointer_down` | `() -> bool` |

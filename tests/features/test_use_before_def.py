@@ -72,5 +72,43 @@ class Built(unittest.TestCase):
         self.assertIs(use_before_def.check(tree), tree)
 
 
+class NeverMade(unittest.TestCase):
+    """A name nothing makes: the build said nothing, and the line was left out
+    of the phone's app while the Previewer stopped with NameError."""
+
+    def test_another_toolkits_name(self):
+        text = _error('switch(True, id="s", screen=home)\n')
+        self.assertIn("E1201", text)
+        self.assertIn("name 'switch' is not defined", text)
+        self.assertIn('inputs("", type="switch")', text)
+        self.assertIn("writehere.py:4", text)
+
+    def test_a_misspelt_apkpy_name(self):
+        text = _error('lable("Hi", screen=home)\n')
+        self.assertIn("name 'lable' is not defined", text)
+        self.assertIn("Did you mean 'label'?", text)
+
+    def test_inside_a_loop_that_runs_now(self):
+        text = _error('for n in range(2):\n    not_a_thing(n)\n')
+        self.assertIn("name 'not_a_thing' is not defined", text)
+
+    def test_what_the_file_makes_somewhere_is_left_to_the_other_check(self):
+        self.assertEqual(_error('def setup():\n    global COUNT\n    COUNT = 1\n\n'
+                                'setup()\nout.set_value(str(COUNT))\n'), "")
+
+    def test_a_star_import_the_compiler_cannot_read(self):
+        import ast
+        from apkpy_lib.core.features import use_before_def
+        tree = ast.parse('from apkpy_lib import *\nfrom helpers import *\nsetup_all()\n')
+        self.assertIs(use_before_def.check(tree), tree)
+
+    def test_dunders_and_imports(self):
+        import ast
+        from apkpy_lib.core.features import use_before_def
+        tree = ast.parse('from apkpy_lib import *\nimport json as j\n'
+                         'print(__name__, j.dumps([]), __spec__)\n')
+        self.assertIs(use_before_def.check(tree), tree)
+
+
 if __name__ == "__main__":
     unittest.main()

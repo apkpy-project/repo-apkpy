@@ -308,8 +308,17 @@ class _Sets(object):
             for fn in self.functions:
                 inner = _bindings(fn.body)
                 local = {n: v for n, v in inner.items() if n not in self.globals_of[fn]}
-                args = [a.arg for a in fn.args.args + fn.args.kwonlyargs]
-                outer = (self.module - set(args) - set(local)) | self.params.get(fn, set())
+                args = [a.arg for a in getattr(fn.args, 'posonlyargs', []) + fn.args.args
+                        + fn.args.kwonlyargs]
+                set_params = self.params.get(fn, set())
+                # A parameter starts with what the call gave it. Unless every
+                # call gives a set, that first value is not one: `y -= 1` on a
+                # number read as `y = y - 1` with nothing but itself to go on,
+                # and the largest-set rule below made y a set (calendar.leapdays).
+                for name in args:
+                    if name in local and name not in set_params:
+                        local[name] = list(local[name]) + [None]
+                outer = (self.module - set(args) - set(local)) | set_params
                 self.scopes[fn] = self._names(local, outer)
             # Functions that only ever answer a set.
             self.returns = set()

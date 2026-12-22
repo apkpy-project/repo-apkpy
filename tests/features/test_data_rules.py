@@ -336,6 +336,9 @@ def _tooling():
     java = shutil.which("java")
     if not javac or not java:
         return None
+    named = os.environ.get("APKPY_ORG_JSON_JAR")
+    if named and os.path.isfile(named):
+        return javac, java, named
     cache = os.path.join(os.path.expanduser("~"), ".gradle", "caches",
                          "modules-2", "files-2.1", "org.json", "json")
     jars = sorted(glob.glob(os.path.join(cache, "*", "*", "json-*.jar")))

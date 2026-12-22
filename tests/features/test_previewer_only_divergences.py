@@ -93,7 +93,7 @@ class EveryNavigateFormCarriesTheTransition(unittest.TestCase):
             + 'home.on_click_navigate(button=b, to=detalhe,'
               ' transition="slide")',
             'label, button')
-        self.assertIn('overrideActivityTransition',
+        self.assertIn('ApkpyScreenMotion.open(',
                       files['java/Screen_homeActivity.java'])
 
     def test_the_method_form_also_writes_the_animations_it_points_at(self):
@@ -115,7 +115,7 @@ class EveryNavigateFormCarriesTheTransition(unittest.TestCase):
               ' command=lambda: on_click_navigate(detalhe,'
               ' transition="slide"))',
             'label, button, on_click_navigate')
-        self.assertIn('overrideActivityTransition',
+        self.assertIn('ApkpyScreenMotion.open(',
                       files['java/Screen_homeActivity.java'])
 
     def test_the_statement_form(self):
@@ -125,7 +125,7 @@ class EveryNavigateFormCarriesTheTransition(unittest.TestCase):
             + '    on_click_navigate(detalhe, transition="slide")\n'
             + 'button("ir", id="b", screen=home, command=ir)',
             'label, button, on_click_navigate')
-        self.assertIn('overrideActivityTransition',
+        self.assertIn('ApkpyScreenMotion.open(',
                       files['java/Screen_homeActivity.java'])
 
     def test_no_transition_asked_means_no_animation_shipped(self):
@@ -136,8 +136,9 @@ class EveryNavigateFormCarriesTheTransition(unittest.TestCase):
             'label, button')
         self.assertEqual(
             [name for name in files if name.startswith('res/anim/')], [])
-        self.assertNotIn('overrideActivityTransition',
+        self.assertNotIn('ApkpyScreenMotion',
                          files['java/Screen_homeActivity.java'])
+        self.assertNotIn('java/ApkpyScreenMotion.java', files)
 
 
 class TransitionCascadesLikeEveryOtherProperty(unittest.TestCase):

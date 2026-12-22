@@ -3,7 +3,10 @@ import ast
 
 from ...features import native as native_feature
 from ...features import camera_view as camera_view_feature
-from .... import motion
+from ...features import motion as motion_feature
+from ...features import enabled as enabled_feature
+from ...features import expander as expander_feature
+from ...features import screen_motion as screen_motion_feature
 from ..expressions import _navigate_data_pairs
 
 
@@ -33,6 +36,10 @@ class ViewCallReader:
                     call.keywords, 'autoplay'
                 ),
             })
+
+        # x.set_value(v, animate="fade"): old content out, new content in.
+        elif motion_feature.is_swap(func, call):
+            cmds.append(motion_feature.parse_swap(self, call, func))
 
         # comp.set_value(valor)
         elif isinstance(func, ast.Attribute) and func.attr == 'set_value':
@@ -285,6 +292,19 @@ class ViewCallReader:
                 'index_node': call.args[0] if call.args else ast.Constant(value=0),
             })
 
+        # faq.expand(), faq.collapse(), faq.toggle()
+        elif expander_feature.is_call(self, func):
+            cmds.append(expander_feature.parse_call(self, call, func))
+
+        # comp.animate(...), a gesture (fade_in, pop, shake...) or
+        # comp.stop_animation(): core/features/motion.py.
+        elif motion_feature.is_call(self, func):
+            cmds.append(motion_feature.parse(self, call, func))
+
+        # comp.disable() / comp.enable(): core/features/enabled.py.
+        elif enabled_feature.is_call(self, func):
+            cmds.append(enabled_feature.parse(self, call, func))
+
         # comp.show() / comp.hide() — visibilidade (ex: spinner de loading)
         elif isinstance(func, ast.Attribute) and func.attr == 'set_state' and \
                 isinstance(func.value, ast.Name):
@@ -309,13 +329,13 @@ class ViewCallReader:
             data_pairs = _navigate_data_pairs(data_node)
             transition_node = call.args[2] if len(call.args) > 2 \
                 else self._kw_node(call.keywords, 'transition')
-            transition = transition_node.value \
-                if isinstance(transition_node, ast.Constant) else 'none'
+            transition = screen_motion_feature.written(
+                transition_node, getattr(call, 'lineno', 0))
             if to_sid:
                 cmds.append({
                     'type': 'navigate', 'to_screen_id': to_sid,
                     'data': data_pairs,
-                    'transition': motion.normalise_transition(transition or 'none'),
+                    'transition': transition,
                 })
 
         # back() -- leave this screen for the one that opened it:

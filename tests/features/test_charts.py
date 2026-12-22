@@ -88,6 +88,20 @@ class TheSharedRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             rules.normalize_kind('pie')
 
+    def test_heights_move_from_where_they_were(self):
+        self.assertEqual(rules.grow([0.2, 0.8], [0.6, 0.4], 0.5), [0.4, 0.6000000000000001])
+        # A bar that was not there comes from the zero line.
+        self.assertEqual(rules.grow([0.5], [0.5, 1.0], 0.25), [0.5, 0.25])
+        self.assertEqual(rules.grow([], [0.3], 1.0), [0.3])
+        self.assertEqual(rules.fractions([50, 150, -5], 100), [0.5, 1.0, 0.0])
+
+    def test_slices_open_from_the_top_the_first_time(self):
+        goal = rules.slices([3, 1])
+        self.assertEqual(rules.grow_arcs([], goal, 0.0), [(-90.0, 0.0), (-90.0, 0.0)])
+        self.assertEqual(rules.grow_arcs([], goal, 1.0), goal)
+        # Later, a new slice opens where the circle ends.
+        self.assertEqual(rules.grow_arcs(goal[:1], goal, 0.0)[1], (270.0, 0.0))
+
 
 class ThePhone(unittest.TestCase):
 
@@ -127,6 +141,28 @@ class ThePhone(unittest.TestCase):
         # A chart is never treated as a TextView: that cast compiled and threw.
         self.assertNotRegex(self.java, r'TextView\)\s*findViewById\(R\.id\.cht\d')
         self.assertNotIn('_apkpyRememberText(R.id.cht', self.java)
+
+    def test_the_numbers_move_by_the_theme(self):
+        from apkpy_lib import easing, motion
+        from apkpy_lib.core.features import motion as motion_feature
+        chart_java = self.files['java/ApkpyChart.java']
+        self.assertIn('static final long GROW_MS = %dL;' % motion.duration('value'), chart_java)
+        self.assertIn('growth.setInterpolator(%s);' % motion_feature.java_new(rules.GROW_CURVE),
+                      chart_java)
+        self.assertIn(rules.GROW_CURVE, easing.names())
+        # The curve's class ships with the chart, which is what uses it.
+        self.assertIn('java/ApkpyEase.java', self.files)
+        self.assertNotIn('java/ApkpyMotion.java', self.files)
+
+    def test_motion_none_draws_the_new_numbers_at_once(self):
+        files = translate_python_to_android(
+            'from apkpy_lib import *\nhome = Screen(id="home")\n'
+            'chart([1, 2], kind="bar", screen=home)\n'
+            'run(start_screen=home, theme=Theme(motion="none"))\n')
+        self.assertNotIn('error.txt', files)
+        self.assertIn('static final long GROW_MS = 0L;', files['java/ApkpyChart.java'])
+        self.assertIn('growth.setInterpolator(null);', files['java/ApkpyChart.java'])
+        self.assertNotIn('java/ApkpyEase.java', files)
 
     def test_items_from_a_variable_arrive_as_json(self):
         files = _build('home = Screen(id="home")\n'
@@ -179,10 +215,62 @@ class ThePreviewer(unittest.TestCase):
             canvas = p.widget('budget')
             texts = lambda: [canvas.itemcget(i, 'text') for i in canvas.find_all()
                              if canvas.type(i) == 'text']
-            self.assertIn('72%', texts())
+            p.until(lambda: '72%' in texts())
+            seen = set()
+
+            def _arrived():
+                seen.update(t for t in texts() if t.endswith('%'))
+                return '91%' in texts()
             p.ns['budget'].set_value(91)
-            p.settle(0.2)
-            self.assertIn('91%', texts())
+            p.until(_arrived)
+        # It went there, through the numbers in between, as the phone's does.
+        self.assertTrue(seen - {'72%', '91%'}, seen)
+        self.assertTrue(all(72 <= int(t[:-1]) <= 91 for t in seen), seen)
+
+    def test_the_bars_grow_when_the_screen_opens(self):
+        from apkpy_lib import ui
+        heights = []
+        with Previewed(APP, CSS) as p:
+            grow = p.ns['monthly']._chart_grow
+            p.until(lambda: grow['track'] is None and grow['f'] == 1.0)
+            self.assertEqual(grow['bars'], rules.fractions([820, 1140, 960], 1500.0))
+            p.ns['monthly'].set_items([{'label': 'Apr', 'value': 300}])
+            while grow['track'] is not None:
+                heights.append(grow['bars'][0])
+                p.until(lambda: False, 0.02)
+        # From Jan's height to Apr's, under Apr's axis, never past either.
+        target = rules.fractions([300], rules.nice_scale(300)[0])[0]
+        start = 820 / 1500.0
+        self.assertGreater(len(heights), 3)
+        self.assertTrue(all(min(start, target) - 1e-9 <= h <= max(start, target) + 1e-9
+                            for h in heights), heights)
+        self.assertNotEqual(ui._motion.duration('value'), 0)
+
+    def test_a_radius_wider_than_the_bars(self):
+        # Twelve narrow bars under border-radius: 24px drew no chart at all:
+        # Pillow's two-cornered rounded_rectangle raised once the corners met.
+        app = ('home = Screen(id="home")\n'
+               'months = chart([4, 6, 5, 8, 7, 9, 12, 10, 8, 11, 13, 15], kind="bar",'
+               ' id="months", screen=home)\n')
+        with Previewed(app, 'months { border-radius: 24px; }') as p:
+            canvas = p.widget('months')
+            p.until(lambda: p.ns['months']._chart_grow['track'] is None)
+            p.settle(0.1)
+            texts = [canvas.itemcget(i, 'text') for i in canvas.find_all()
+                     if canvas.type(i) == 'text']
+            images = [i for i in canvas.find_all() if canvas.type(i) == 'image']
+        self.assertIn('15', texts)
+        self.assertTrue(images)
+
+    def test_motion_none_draws_them_at_once(self):
+        from unittest import mock
+        from apkpy_lib import ui
+        with mock.patch.object(ui, '_motion_preset', lambda: 'none'):
+            with Previewed(APP, CSS) as p:
+                grow = p.ns['monthly']._chart_grow
+                self.assertIsNone(grow['track'])
+                p.ns['budget'].set_value(91)
+                self.assertEqual(p.ns['budget']._chart_grow['ring'], 0.91)
 
 
 @unittest.skipUnless(TOOLING, "no JDK on this machine")
@@ -214,6 +302,12 @@ class JavaAnswersTheSameWay(unittest.TestCase):
                 '                          {1.2f, 300f, 14f, 3f}, {0.5f, 300f, 8f, 20f}};\n'
                 '        for (int i = 0; i < bars.length; i++) { float[] b = progressBar(bars[i][0], bars[i][1], bars[i][2], bars[i][3]);\n'
                 '            System.out.println("bar|" + i + "|" + b[0] + "," + b[1]); }\n'
+                '        float[] grown = grow(new float[]{0.2f, 0.8f}, new float[]{0.6f, 0.4f, 0.9f}, 0.25f);\n'
+                '        for (int i = 0; i < grown.length; i++) System.out.println("grow|" + i + "|" + grown[i]);\n'
+                '        float[][] opened = growArcs(new float[0][], slices(new double[]{3, 1}), 0.5f);\n'
+                '        float[][] later = growArcs(new float[][]{{-89f, 268f}}, slices(new double[]{3, 1}), 0.5f);\n'
+                '        for (int i = 0; i < 2; i++) { System.out.println("open|" + i + "|" + opened[i][0] + "," + opened[i][1]);\n'
+                '            System.out.println("later|" + i + "|" + later[i][0] + "," + later[i][1]); }\n'
                 '    }\n}\n')
 
     def test_both_languages_agree(self):
@@ -252,6 +346,14 @@ class JavaAnswersTheSameWay(unittest.TestCase):
             java_r, java_filled = (float(v) for v in answers[('bar', str(index))].split(','))
             self.assertAlmostEqual(radius_py, java_r, places=3, msg=index)
             self.assertAlmostEqual(filled, java_filled, places=3, msg=index)
+        for index, value in enumerate(rules.grow([0.2, 0.8], [0.6, 0.4, 0.9], 0.25)):
+            self.assertAlmostEqual(value, float(answers[('grow', str(index))]), places=5)
+        goal = rules.slices([3, 1])
+        for name, before in (('open', []), ('later', [(-89.0, 268.0)])):
+            for index, (start, sweep) in enumerate(rules.grow_arcs(before, goal, 0.5)):
+                java_start, java_sweep = (float(v) for v in answers[(name, str(index))].split(','))
+                self.assertAlmostEqual(start, java_start, places=3, msg=(name, index))
+                self.assertAlmostEqual(sweep, java_sweep, places=3, msg=(name, index))
 
 
 if __name__ == '__main__':

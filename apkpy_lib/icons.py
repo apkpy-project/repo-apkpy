@@ -23,10 +23,12 @@ import math
 import os
 import re
 
+from . import material_symbols as _symbols
+
 __all__ = [
     "ICON_VIEWPORT", "names", "all_names", "search", "resolve", "path_for", "suggest",
-    "has_outlined", "OUTLINED_STYLE", "FILLED_STYLE",
-    "flatten", "rasterize", "to_path_data", "is_file_reference", "load_svg",
+    "use_set", "theme_set", "has_outlined", "OUTLINED_STYLE", "FILLED_STYLE",
+    "flatten", "rasterize", "to_path_data", "scale_path", "is_file_reference", "load_svg",
 ]
 
 ICON_VIEWPORT = 24.0
@@ -221,22 +223,71 @@ def _material():
 
 
 def all_names():
-    """Every name an ``icon=`` accepts: the curated ones and all of Material."""
+    """Every plain name an ``icon=`` accepts: the curated ones and all of
+    Material. The Material Symbols are ``material_symbols.names()``."""
     return tuple(sorted(set(_ICON_PATHS) | set(_material()['f'])))
 
 
 def search(words, limit=12):
-    """Material icon names whose name or tags contain every word."""
+    """Icon names whose name or tags contain every word.
+
+    ApkPy's own first, then the ones only the Material Symbols have, written
+    the way ``icon=`` takes them: ``rounded:partner_heart``.
+    """
     wanted = [w.lower() for w in str(words or '').split() if w]
     tags = _material()['tags']
     found = []
-    for name in all_names():
+    own = all_names()
+    for name in own:
         text = name + ' ' + ' '.join(tags.get(name, ()))
         if all(w in text for w in wanted):
             found.append(name)
         if len(found) >= limit:
+            return found
+    known = set(own)
+    for name in _symbols.names():
+        if name not in known and all(w in name for w in wanted):
+            found.append('%s:%s' % (_THEME_SET[0] or 'rounded', name))
+        if len(found) >= limit:
             break
     return found
+
+
+# Theme(icons=): the set a plain name is drawn from, or None for our own.
+_THEME_SET = [None]
+
+
+def use_set(name):
+    """Draw plain names from this Material Symbols set from now on."""
+    _THEME_SET[0] = _symbols.check_set(name)
+
+
+def theme_set():
+    return _THEME_SET[0]
+
+
+# ApkPy's own names the Material Symbols call something else.
+_SYMBOL_NAMES = {'bell': 'notifications', 'chart': 'bar_chart', 'heart': 'favorite'}
+
+
+def _symbol(chosen, name, style):
+    """``(known, path data)``; the path is ``None`` when it is not here.
+
+    ``chosen`` is the set written before the colon. With none it is the
+    theme's, and then ``style`` can ask for the empty one as well: the bottom
+    bar fills the icon of the screen that is open and leaves the others empty.
+    """
+    in_set = chosen or _THEME_SET[0]
+    symbol = (_symbols.canonical(name) or _symbols.canonical(_normalise(name))
+              or _symbols.canonical(_SYMBOL_NAMES.get(_normalise(name))))
+    if in_set not in _symbols.SETS or symbol is None:
+        return False, None
+    drawn, _, filled = in_set.partition('-')
+    if chosen or style is None:
+        fill = bool(filled) or style == 'filled'
+    else:
+        fill = style == 'filled'
+    return True, _symbols.path_for(drawn, fill, symbol)
 
 
 def _normalise(name):
@@ -245,22 +296,43 @@ def _normalise(name):
 
 
 def has_outlined(name):
-    """True when this icon ships an outlined variant."""
+    """True when ApkPy's own icon has an outlined variant."""
     key = _normalise(name)
     if key in _ICON_PATHS:
         return key in _ICON_PATHS_OUTLINED
     return key in _material()['o']
 
 
-def resolve(name, style="filled"):
-    """Path data for ``name``, or ``None`` when the catalogue has no such icon.
+def resolve(name, style=None):
+    """Path data for ``name``, or ``None`` when there is no such icon.
+
+    ``"rounded:favorite"`` is a Material Symbol, and so is a plain name in an
+    app with ``Theme(icons=)``. One that could not be fetched is drawn with
+    ApkPy's own icon of that name, or a circle when there is none: it exists,
+    so it is not the typo ``None`` means.
 
     ``style="outlined"`` returns the outline where one exists and the filled
     path otherwise -- a missing variant must not turn into a missing icon.
+    ``None`` is the icon as it normally is: filled for ApkPy's own, and what
+    its set says for a Symbol.
 
     Callers that need to *know* the name was wrong use this; callers that just
     need something to draw use :func:`path_for`.
     """
+    chosen, plain = _symbols.split(name)
+    if chosen is None:
+        known, path = _symbol(None, plain, style)
+        return path or _own_path(plain, style)
+    if chosen == _symbols.CLASSIC:
+        return _own_path(plain, style)
+    known, path = _symbol(chosen, plain, style)
+    if not known:
+        return None
+    return path or _own_path(plain, style) or _ICON_PATHS[FALLBACK_ICON]
+
+
+def _own_path(name, style=None):
+    """Path data from the icons ApkPy ships, or ``None``."""
     key = _normalise(name)
     if key in _ICON_PATHS:
         if style == "outlined" and key in _ICON_PATHS_OUTLINED:
@@ -272,19 +344,30 @@ def resolve(name, style="filled"):
     return material['f'].get(key)
 
 
-def path_for(name, style="filled"):
+def path_for(name, style=None):
     """Path data for ``name``, falling back to ``circle`` like the old tables."""
     resolved = resolve(name, style)
     return resolved if resolved is not None else _ICON_PATHS[FALLBACK_ICON]
 
 
 def suggest(name):
-    """Closest catalogue name, or ``None`` when nothing is close enough."""
+    """Closest name ``icon=`` takes, or ``None`` when nothing is close enough."""
     import difflib
-    matches = difflib.get_close_matches(
-        _normalise(name), list(all_names()), n=1, cutoff=0.55,
-    )
-    return matches[0] if matches else None
+    chosen, plain = _symbols.split(name)
+    if chosen is None or chosen == _symbols.CLASSIC:
+        matches = difflib.get_close_matches(
+            _normalise(plain), list(all_names()), n=1, cutoff=0.55,
+        )
+        if not matches:
+            return None
+        return matches[0] if chosen is None else '%s:%s' % (chosen, matches[0])
+    sets = difflib.get_close_matches(
+        chosen, _symbols.SETS + (_symbols.CLASSIC,), n=1, cutoff=0.5)
+    symbol = _symbols.canonical(plain)
+    if symbol is None:
+        close = difflib.get_close_matches(plain, _symbols.names(), n=1, cutoff=0.55)
+        symbol = close[0] if close else None
+    return '%s:%s' % (sets[0], symbol) if sets and symbol else None
 
 
 # --- Path data -> geometry --------------------------------------------------
@@ -601,6 +684,35 @@ def to_path_data(subpaths, epsilon=0.02):
         parts.append('M' + 'L'.join(
             '%s,%s' % (_number(px), _number(py)) for px, py in kept) + 'Z')
     return ''.join(parts)
+
+
+def _short(value):
+    text = ('%.4f' % value).rstrip('0').rstrip('.')
+    return '0' if text in ('', '-0') else text
+
+
+def scale_path(data, factor):
+    """Path data drawn ``factor`` times as large, curves and all.
+
+    The Material Symbols are drawn on 960 by 960 and everything else here on
+    24 by 24. Written out again from the numbers, whatever the original
+    looked like.
+    """
+    out = []
+    command = None
+    index = 0
+    for token in _tokenise(str(data)):
+        if isinstance(token, str):
+            command, index = token, 0
+            out.append(token)
+            continue
+        # An arc's rotation and its two flags are not lengths.
+        if command in ('A', 'a') and index % 7 in (2, 3, 4):
+            out.append(_short(token))
+        else:
+            out.append(_short(token * factor))
+        index += 1
+    return ' '.join(out)
 
 
 # --- User supplied SVG ------------------------------------------------------

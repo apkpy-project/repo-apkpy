@@ -164,6 +164,8 @@ class CallForm(tk.Frame):
             if value is not None and not isinstance(value.value, str):
                 return self.code_entry(holder, name, spec, value)
             return self.words(holder, name, spec, value)
+        if t == "strings" and name == "lines":
+            return self.line_list(holder, name, spec, value)
         if t == "strings":
             return self.word_list(holder, name, spec, value)
         if t in ASSET_KINDS:
@@ -248,6 +250,22 @@ class CallForm(tk.Frame):
         tk.Label(holder, text="separated by commas", fg=MUTED, bg=self.bg).pack(side="left", padx=px(self, 6))
         return entry
 
+    def line_list(self, holder, name, spec, value):
+        """What a character says (Talk): one box a line, so a comma stays inside its sentence."""
+        lines = list(value.value) if value is not None and isinstance(value.value, (list, tuple)) else []
+        box = tk.Text(holder, width=56, height=max(3, len(lines) + 1), wrap="none", undo=True, font=("", 9))
+        box.insert("1.0", "\n".join(lines))
+        box.pack(side="left")
+
+        def read(event=None):
+            said = [line.strip() for line in box.get("1.0", "end").split("\n") if line.strip()]
+            self.commit(name, literal(said) if said else None, spec)
+
+        box.bind("<KeyRelease>", read)
+        box.typed = read                     # what a key does: tests call it on a hidden window
+        tk.Label(holder, text="one line a box", fg=MUTED, bg=self.bg).pack(side="left", padx=px(self, 6))
+        return box
+
     def yes_no(self, holder, name, spec, value):
         on = tk.BooleanVar(value=bool(value.value) if value is not None else bool(spec.get("default", False)))
 
@@ -301,11 +319,12 @@ class CallForm(tk.Frame):
                 entry.configure(fg=BAD)
 
         def pick(event=None):
-            chosen = colorchooser.askcolor(color=self.shown_color(entry.get().strip() or spec.get("default", "#ffffff")),
-                                           parent=self)
+            old = entry.get().strip() or spec.get("default", "#ffffff")
+            chosen = colorchooser.askcolor(color=self.shown_color(old), parent=self)
             if chosen and chosen[1]:
+                alpha = old[1:3] if COLOR.match(old) and len(old) == 9 else ""     # the picker has no alpha: keep it
                 entry.delete(0, "end")
-                entry.insert(0, chosen[1])
+                entry.insert(0, "#" + alpha + chosen[1][1:])
                 read()
 
         entry.bind("<KeyRelease>", read)
@@ -317,12 +336,13 @@ class CallForm(tk.Frame):
 
     @staticmethod
     def shown_color(text):
+        """The colour a swatch shows. The engine reads "#aarrggbb" with the alpha first, so "#60e04040" is a red."""
         if not COLOR.match(text or ""):
             return PANEL
         h = text[1:]
         if len(h) == 3:
             h = "".join(c * 2 for c in h)
-        return "#" + h[:6]
+        return "#" + h[-6:]
 
     def pair(self, holder, name, spec, value):
         numbers = value.value if value is not None else None
@@ -598,7 +618,7 @@ class ActionsEditor(tk.Frame):
         mode, where = self.place()
         call = self.form.call()
         if mode == "rest":
-            return [v for v in call.args[where:] if isinstance(v, Call)], mode
+            return list(call.args[where:]), mode
         if mode == "list":
             return [v for v in where.args], mode
         if mode == "one":
@@ -616,11 +636,15 @@ class ActionsEditor(tk.Frame):
         for n, action in enumerate(calls):
             row = tk.Frame(self, bg=bg)
             row.pack(anchor="w", fill="x", pady=(0, px(self, 2)))
-            spec = action_spec(action.func) if isinstance(action, Call) else None
-            tk.Label(row, text="%s" % action.func, font=("", 9, "bold"), bg=bg, width=10, anchor="w").pack(side="left")
-            if spec is None:
+            if not isinstance(action, Call):
+                # a name such as LOSE, or a variable holding actions: shown as it is written
+                tk.Label(row, text=action.text, font=CODE_FONT, bg=bg).pack(side="left")
+            elif action_spec(action.func) is None:
+                tk.Label(row, text=action.func, font=("", 9, "bold"), bg=bg, width=10, anchor="w").pack(side="left")
                 tk.Label(row, text=action.text, font=CODE_FONT, fg=MUTED, bg=bg).pack(side="left")
             else:
+                spec = action_spec(action.func)
+                tk.Label(row, text=action.func, font=("", 9, "bold"), bg=bg, width=10, anchor="w").pack(side="left")
                 CallForm(row, self.form.editor, self.source, action.path, spec["fields"], spec["args"],
                          names=self.form.names, compact=True, on_structure=self.form.on_structure,
                          section=self.form.section).pack(side="left")

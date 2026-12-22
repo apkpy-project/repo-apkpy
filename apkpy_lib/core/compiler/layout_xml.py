@@ -6,6 +6,7 @@ from ..features import gradient_drawable as gradient_feature
 from ..gradients import gradient_of as _gradient_of
 from ..gradients import layers_of as _gradient_layers_of
 from ..features import pager as pager_feature
+from ..features import expander as expander_feature
 from ..features import choice as choice_feature
 from ..features import field as field_feature
 from ..features import web_page as web_page_feature
@@ -13,21 +14,28 @@ from ..features import draw_pad as draw_pad_feature
 from ..features import keyboard as keyboard_feature
 from ... import draw_pad_rules as _draw_pad_rules
 from ..features import sheet as sheet_feature
+from ..features import tabs as tabs_feature
 from ..features import rich_content as rich_content_feature
 from ..features import feeds as feeds_feature
 from ..style_parser import wants_code_copy
 from ...layout_engine import encode_child_tag, encode_container_tag, is_advanced_container
 from ... import motion
 from ...theme import nav_look as _nav_look
+from ... import glass_rules as _glass_rules
+from ...theme import button_touch_band as _button_touch_band
 from ...theme import NAV_ACTIVE_LABEL_BOLD, NAV_BAR_DP, NAV_ITEM_PAD_DP, NAV_LABEL_GAP_DP
 from ...theme import mini_player_colors, collection_bubbles, component_style, _length_px, _number
+from ...theme import rows_touch
 from ..features import accessibility as accessibility_feature
 
-from .state import _SCREEN_GRADIENTS, _SHEET_LAYOUTS, _USES_GRADIENT
+from .state import _SCREEN_GRADIENTS, _SCREEN_COLORS, _SHEET_LAYOUTS, _USES_GRADIENT
+from ... import state_rules as _state_rules
+from ..features import press as press_feature
 from .style import (
-    _ANDROID_GRAVITY, _android_drawable_name, _android_font_resource, _app_bar_colors, _color_xml,
+    _ANDROID_GRAVITY, _android_drawable_name, _android_font_resource, _app_bar_colors, _app_font,
+    _color_xml,
     _column_gravity, _content_ink, _declared_padding, _fold_margin_shorthand,
-    _get_flex_orientation, _get_style_bg,
+    _get_flex_orientation, _get_style_bg, _get_style_pressed_color,
     _get_style_border_color, _get_style_fg, _image_component_style, _ink_parent_backgrounds,
     _open_shadow_clipping, _parse_aspect_ratio, _parse_border_width, _parse_box_shadow_android,
     _parse_font_size, _parse_image_dim_android, _parse_margins_to_xml, _parse_object_fit_android,
@@ -69,6 +77,12 @@ _ALIGN_SELF_GRAVITY = {
     'center': 'center_horizontal',
 }
 
+
+def _column_aligned(style):
+    """Whether a column's ``align-items`` places its children itself."""
+    return str(style.get('align-items', '')).strip().lower() in (
+        'center', 'flex-start', 'start', 'flex-end', 'end')
+
 # The overlay is a plain column; only its absolute children are placed.
 _SCREEN_OVERLAY_TAG = encode_container_tag(
     {'display': 'flex', 'flex-direction': 'column', 'align-items': 'flex-start'})
@@ -89,10 +103,61 @@ def _screen_overlay_comps(components, styles, viewport):
     return found
 
 
+def _bottom_nav_bar_xml(styles, bottom_nav_info, indent='    ', in_frame=False):
+    """The BottomNavigationView, as a screen's layout or the tabs' host has it."""
+    _nav_bg = _resolve_color(_nav_look(styles)['bar'])
+    _nav_float = _nav_look(styles) if _nav_look(styles)['floating'] else None
+    lines = [
+        f'{indent}<com.google.android.material.bottomnavigation.BottomNavigationView',
+        f'{indent}    android:id="@+id/bottom_nav"',
+        f'{indent}    android:layout_width="match_parent"',
+        f'{indent}    android:layout_height="wrap_content"',
+        f'{indent}    android:layout_alignParentBottom="true"',
+        *([f'{indent}    android:layout_marginLeft="{int(_nav_float["margin"])}dp"',
+           f'{indent}    android:layout_marginRight="{int(_nav_float["margin"])}dp"',
+           f'{indent}    android:layout_marginBottom="{int(_nav_float["margin"])}dp"',
+           f'{indent}    android:background="@drawable/apkpy_nav_bar"',
+           # Material's 8dp shadow shows through a see-through bar.
+           f'{indent}    app:elevation="0dp"']
+          if _nav_float else
+          [f'{indent}    android:background="{_color_xml(_nav_bg)}"']),
+        f'{indent}    app:itemIconTint="@color/nav_item_color"',
+        *([f'{indent}    app:itemActiveIndicatorStyle="@style/ApkpyNavIndicator"']
+          if (bottom_nav_info or {}).get('indicator', 'pill') == 'pill' else []),
+        f'{indent}    app:itemTextColor="@color/nav_item_color"',
+        # The pill is 32dp around a 24dp icon; with the Material 2 bar's
+        # own spacing it covered the top of the label on a phone. These
+        # put the label below the pill, and give the bar the height what
+        # it carries adds up to -- the Previewer's. Without minHeight the
+        # M2 bar stays 56dp and the label sits on its bottom edge. The
+        # gesture inset is added below it (see the onCreate listener).
+        f'{indent}    android:minHeight="{NAV_BAR_DP}dp"',
+        f'{indent}    app:itemPaddingTop="{NAV_ITEM_PAD_DP}dp"',
+        f'{indent}    app:itemPaddingBottom="{NAV_ITEM_PAD_DP}dp"',
+        f'{indent}    app:activeIndicatorLabelPadding="{NAV_LABEL_GAP_DP}dp"',
+        # Material's own default, written down so the Previewer's rule and
+        # the phone's cannot drift apart on a library upgrade.
+        f'{indent}    app:itemTextAppearanceActiveBoldEnabled='
+        f'"{str(NAV_ACTIVE_LABEL_BOLD).lower()}"',
+        # The labels take their typeface from a text appearance, which
+        # the theme's does not reach.
+        *([f'{indent}    app:itemTextAppearanceInactive="@style/ApkpyNavLabel"',
+           f'{indent}    app:itemTextAppearanceActive="@style/ApkpyNavLabel"']
+          if _app_font() else []),
+        f'{indent}    app:labelVisibilityMode="labeled"',
+        f'{indent}    app:menu="@menu/bottom_nav_menu" />',
+    ]
+    if in_frame:
+        # In a FrameLayout the bottom is a gravity, not a rule of a RelativeLayout.
+        lines.insert(lines.index(f'{indent}    android:layout_alignParentBottom="true"'),
+                     f'{indent}    android:layout_gravity="bottom"')
+    return lines
+
+
 def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scroll=False,
                          bottom_nav_info=None, mini_player_info=None,
                          viewport=(411, 914), package="com.apkpy.app",
-                         app_bar_info=None):
+                         app_bar_info=None, tab_mode=False):
     """Gera o conteúdo de um ficheiro activity_screen_<id>.xml."""
     styles = styles or {}
     _SHEET_LAYOUTS[0] = {}
@@ -305,9 +370,11 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
 
     def _generate_xml_for_comp(comp_list, parent_orientation, parent_gap, indent="    ",
                                parent_is_flex=False, parent_is_advanced=False,
-                               overlay_sink=None, overlay_indent="        "):
+                               overlay_sink=None, overlay_indent="        ",
+                               parent_aligned=False):
         comp_lines = []
         first = True
+        previous_type = None
         for comp in comp_list:
             ctype = comp['comp_type']
             comp_id = comp.get('id')
@@ -355,8 +422,10 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
             # Rows in a list sit flush against each other: the divider is
             # the separator, and a 6dp baseline gap would push the
             # hairline off the seam it belongs on. An explicit CSS
-            # margin still applies.
-            stacked_rows = ctype == 'list_row'
+            # margin still applies. The first row of a list keeps the
+            # column's gap from what is above it.
+            stacked_rows = (rows_touch(previous_type, ctype)
+                            or (ctype == 'list_row' and parent_gap <= 0))
             if (not parent_is_advanced and not first and not stacked_rows
                     and parent_orientation == 'vertical'):
                 # Espaçamento entre componentes empilhados. Usa o `gap` quando
@@ -367,7 +436,10 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 current_mt = comp_style.get('margin-top', '0px')
                 current_mt_val = int(current_mt.replace('px', '').strip()) if 'px' in str(current_mt) else 0
                 comp_style['margin-top'] = f"{current_mt_val + extra}px"
-            elif not parent_is_advanced and not first and parent_gap > 0:
+            elif (not parent_is_advanced and not first and parent_gap > 0
+                    and parent_orientation != 'vertical'):
+                # Across a row only: a list row in a column came here and was
+                # pushed right by the gap, past the column's other edge.
                 current_ml = comp_style.get('margin-left', '0px')
                 current_ml_val = int(current_ml.replace('px', '').strip()) if 'px' in current_ml else 0
                 comp_style['margin-left'] = f"{current_ml_val + parent_gap}px"
@@ -386,6 +458,7 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     )
             spacing = ''
             first = False
+            previous_type = ctype
 
             # Calcular margem esquerda para definir layout_gravity="start" globalmente
             raw_ml = comp_style.get('margin-left', '0')
@@ -426,7 +499,13 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 #  • margin-left > 0  → esquerda, medido desde a borda (match_parent + start)
                 #  • display:flex     → centrado (igual ao branch is_flex do Previewer)
                 #  • por omissão      → esquerda com indent de 16dp (anchor='w', padx=16)
-                if left_margin > 0:
+                if str(comp_style.get('position', '')).strip().lower() == 'absolute':
+                    # Placed by its own left/top, as in CSS and the Previewer.
+                    # The column's 16dp indent came on top of that: "Chill" on
+                    # Afterglow's genre tile sat 16dp further in on the phone.
+                    lbl_w    = 'wrap_content'
+                    lbl_grav = 'start'
+                elif left_margin > 0:
                     lbl_w    = 'match_parent'
                     lbl_grav = 'start'
                 elif parent_is_flex and (parent_is_advanced
@@ -501,7 +580,10 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                         f'\n{indent}    android:backgroundTint="@null"'
                         f'\n{indent}    app:backgroundTint="@null"'
                     )
-                typo_xml  = _parse_typography_xml(comp_style, default_size=0)
+                # Material's button is medium: a typeface of the app's own
+                # is too, where it has a 500.
+                typo_xml  = _parse_typography_xml(comp_style, default_size=0,
+                                                  default_weight='500')
                 # Material 2 shouts button labels and always has, so the
                 # attribute is only written when the app asks -- an existing
                 # app's XML stays byte-identical.
@@ -529,7 +611,7 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 icon_only = bool(icon_drawable) and (
                     variant == 'icon' or not str(comp.get('text') or '').strip())
                 if icon_drawable:
-                    # Under Theme.MaterialComponents, <Button> is inflated as a
+                    # Under the Material theme, <Button> is inflated as a
                     # MaterialButton. Its icon helper replaces framework compound
                     # drawables, so android:drawableStart silently disappears.
                     # Feed the generated vector through the Material API instead.
@@ -560,6 +642,9 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 # only piece of press feedback Android gives for free.
                 if motion.normalise_press(comp_style.get('press')) == 'none':
                     icon_xml += f'\n{indent}    app:rippleColor="@android:color/transparent"'
+                # press: scale, the same on both sides (core/features/press.py).
+                if not motion.is_disabled(styles.get('__theme__', {}).get('motion')):
+                    icon_xml += press_feature.scale_attr(comp_style, indent)
                 button_text = '' if variant == 'icon' and icon_drawable else comp['text']
                 description_xml = _describe_xml(comp, indent)
                 if not description_xml and variant == 'icon':
@@ -602,6 +687,13 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 elif b_w == 'wrap_content':
                     min_attrs += (f'\n{indent}    android:minHeight='
                                   f'"{icon_min if not has_css_h else "0dp"}"')
+
+                # A variant's own background has no Material inset: the same
+                # 48dp the plain button takes up (theme.button_touch_band).
+                if comp.get('_drawable') and _button_touch_band(
+                        variant, comp_style, bool(styles.get('__theme__'))):
+                    margin_xml += (f'\n{indent}    android:layout_marginTop="4dp"'
+                                   f'\n{indent}    android:layout_marginBottom="4dp"')
 
                 b_h = 'wrap_content'
                 if has_css_h:
@@ -646,6 +738,14 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     i_w = _px_to_dp(raw_w)
                 else:
                     i_w = 'match_parent' if ml_val == 0 and itype in ('text', 'password', 'search', 'range', 'textarea', 'number', 'date', 'time') else 'wrap_content'
+                    # A checkbox or radio takes the column's width with its
+                    # box at the start, as in the Previewer, unless the column
+                    # says where its children go. As wide as its text, it was
+                    # centred by the column's default gravity.
+                    if (itype in ('checkbox', 'radio') and ml_val == 0
+                            and parent_orientation == 'vertical'
+                            and not parent_is_advanced and not parent_aligned):
+                        i_w = 'match_parent'
 
                 # A field with help, an error or a required rule sits in an
                 # ApkpyField with its supporting text. The box takes the
@@ -777,10 +877,20 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     fg_raw = _get_style_fg(comp_style)
                     if fg_raw:
                         sw_text_color = f'\n{indent}    android:textColor="{_color_xml(fg_raw)}"'
+                    # In a column the switch takes the width, its words at the
+                    # start and the thumb at the end. In a row it is its own
+                    # size, as in CSS and the Previewer: match_parent took the
+                    # row and squeezed the label beside it onto two lines.
+                    if raw_w:
+                        sw_w = i_w
+                    elif parent_orientation == 'horizontal':
+                        sw_w = 'wrap_content'
+                    else:
+                        sw_w = 'match_parent'
                     comp_lines += [
                         f'{indent}<androidx.appcompat.widget.SwitchCompat',
                         f'{indent}    android:id="@+id/inp{counters["inp"]}"',
-                        f'{indent}    android:layout_width="match_parent"',
+                        f'{indent}    android:layout_width="{sw_w}"',
                         f'{indent}    android:layout_height="wrap_content"{spacing}{margin_xml}',
                         f'{indent}    android:paddingTop="12dp"',
                         f'{indent}    android:paddingBottom="12dp"',
@@ -871,6 +981,12 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                 )
                 card_border_width = _parse_border_width(comp_style)
                 card_elevation = _parse_box_shadow_android(comp_style) or '0dp'
+                if _glass_rules.parse(comp_style) is not None:
+                    # Glass casts no shadow (ApkpyGlass takes the elevation
+                    # away when it starts, the Previewer never draws one). The
+                    # card's default 3dp left here opened the screen root's
+                    # clipping for a shadow that never comes.
+                    card_elevation = '0dp'
                 card_padding = _parse_padding(comp_style)
                 card_orientation = _get_flex_orientation(comp_style)
 
@@ -925,13 +1041,35 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     _USES_GRADIENT[0] = True
                     card_pad_attr += f'\n{indent}        android:background="@drawable/{_card_name}"'
                     card_inner_h = 'match_parent'
+                # card:pressed / :disabled (state_rules.py): the card's colour
+                # is a list by state, which MaterialCardView takes as it is.
+                card_bg_xml = _color_xml(card_bg)
+                _card_pressed = _get_style_pressed_color(comp_style)
+                _card_off = _get_style_bg(_state_rules.block(styles, 'card', comp.get('id'), 'disabled'))
+                if (_card_pressed or _card_off) and package:
+                    _states_name = 'apkpy_%s_%s_states' % (
+                        re.sub(r'[^a-z0-9_]', '_', str(screen_id).lower()),
+                        re.sub(r'[^a-z0-9_]', '_', str(comp.get('id') or 'card%d' % counters['card']).lower()))
+                    _items = []
+                    if _card_off:
+                        _items.append('    <item android:state_enabled="false" android:color="%s" />'
+                                      % _color_xml(_resolve_color(_card_off)))
+                    if _card_pressed:
+                        _items.append('    <item android:state_pressed="true" android:color="%s" />'
+                                      % _color_xml(_resolve_color(_card_pressed)))
+                    _items.append('    <item android:color="%s" />' % _color_xml(card_bg))
+                    _SCREEN_COLORS[0][_states_name] = '\n'.join(
+                        ['<?xml version="1.0" encoding="utf-8"?>',
+                         '<selector xmlns:android="http://schemas.android.com/apk/res/android">']
+                        + _items + ['</selector>'])
+                    card_bg_xml = '@color/' + _states_name
                 comp_lines += [
                     f'{indent}<com.google.android.material.card.MaterialCardView',
                     f'{indent}    xmlns:app="http://schemas.android.com/apk/res-auto"',
                     f'{indent}    android:id="@+id/card{counters["card"]}"',
                     f'{indent}    android:layout_width="{card_w}"',
                     f'{indent}    android:layout_height="{card_h}"{card_weight}{min_height_attr}{spacing}{margin_xml}{layout_gravity_xml}',
-                    f'{indent}    app:cardBackgroundColor="{_color_xml(card_bg)}"',
+                    f'{indent}    app:cardBackgroundColor="{card_bg_xml}"',
                     f'{indent}    app:cardCornerRadius="{card_radius}dp"',
                     f'{indent}    app:cardElevation="{card_elevation}"'
                     f'{_shadow_colour_xml(comp_style, indent)}',
@@ -996,6 +1134,10 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     '',
                 ]
 
+            elif ctype == 'expander_head':
+                counters['exp'] = counters.get('exp', 0) + 1
+                comp_lines += expander_feature.layout_xml(counters['exp'], indent, package)
+
             elif ctype == 'container' and comp.get('_pager'):
                 counters['pgr'] = counters.get('pgr', 0) + 1
                 _pager_style = component_style(styles, 'pager', comp.get('id'),
@@ -1022,6 +1164,7 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     _generate_xml_for_comp(
                         pager_feature.tabs_of(comp), 'vertical', 0, indent + '        ',
                         parent_is_flex=False, parent_is_advanced=False),
+                    text_appearance='@style/ApkpyTabLabel' if _app_font() else None,
                 )
 
             elif ctype == 'container':
@@ -1039,6 +1182,8 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     else:
                         direction = responsive_config.get('mobile', 'column')
                     c_orient = 'horizontal' if direction == 'row' else 'vertical'
+                if comp.get('_expander'):
+                    c_orient = 'vertical'       # its title, then what opens
                 child_styles = [
                     component_style(
                         styles, child.get('comp_type'), child.get('id'),
@@ -1206,6 +1351,7 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                         comp['children'], c_orient, c_gap, indent + "    ",
                         parent_is_flex=c_is_flex,
                         parent_is_advanced=c_advanced,
+                        parent_aligned=_column_aligned(comp_style),
                     )
                     
                 comp_lines.append(f'{indent}</{element_name}>')
@@ -1405,6 +1551,9 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                     comp['_shape_radius'] = radius
                     if comp.get('avatar'):
                         size = max(16, int(comp.get('size') or 48))
+                        if radius * 2 >= size:
+                            # A circle at any size: a hero flies it through others.
+                            comp['_shape_circle'] = True
                         dot = max(10, size // 4)
                         status_drawable = comp.get('_status_drawable')
                         status_view = []
@@ -2067,6 +2216,7 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
     lines += _generate_xml_for_comp(
         components, orientation, gap, parent_is_flex=screen_is_flex,
         overlay_sink=overlay_lines, overlay_indent='        ',
+        parent_aligned=_column_aligned(s),
     )
 
     def _overlay_xml(indent='    ', above=''):
@@ -2096,43 +2246,14 @@ def _generate_layout_xml(screen_id, components, has_bg=False, styles=None, scrol
                                        (mini_player_info or {}).get('id'),
                                        include_body=False)))
 
-    # BottomNavigationView snippet (reused below)
+    # BottomNavigationView snippet (reused below). A tab whose bar is the
+    # host's keeps only the bar's place (features/tabs.py).
     def _bnav_xml(indent='    '):
-        return [
-            f'{indent}<com.google.android.material.bottomnavigation.BottomNavigationView',
-            f'{indent}    android:id="@+id/bottom_nav"',
-            f'{indent}    android:layout_width="match_parent"',
-            f'{indent}    android:layout_height="wrap_content"',
-            f'{indent}    android:layout_alignParentBottom="true"',
-            *([f'{indent}    android:layout_marginLeft="{int(_nav_float["margin"])}dp"',
-               f'{indent}    android:layout_marginRight="{int(_nav_float["margin"])}dp"',
-               f'{indent}    android:layout_marginBottom="{int(_nav_float["margin"])}dp"',
-               f'{indent}    android:background="@drawable/apkpy_nav_bar"',
-               # Material's 8dp shadow shows through a see-through bar.
-               f'{indent}    app:elevation="0dp"']
-              if _nav_float else
-              [f'{indent}    android:background="{_color_xml(_nav_bg)}"']),
-            f'{indent}    app:itemIconTint="@color/nav_item_color"',
-            *([f'{indent}    app:itemActiveIndicatorStyle="@style/ApkpyNavIndicator"']
-              if (bottom_nav_info or {}).get('indicator', 'pill') == 'pill' else []),
-            f'{indent}    app:itemTextColor="@color/nav_item_color"',
-            # The pill is 32dp around a 24dp icon; with the Material 2 bar's
-            # own spacing it covered the top of the label on a phone. These
-            # put the label below the pill, and give the bar the height what
-            # it carries adds up to -- the Previewer's. Without minHeight the
-            # M2 bar stays 56dp and the label sits on its bottom edge. The
-            # gesture inset is added below it (see the onCreate listener).
-            f'{indent}    android:minHeight="{NAV_BAR_DP}dp"',
-            f'{indent}    app:itemPaddingTop="{NAV_ITEM_PAD_DP}dp"',
-            f'{indent}    app:itemPaddingBottom="{NAV_ITEM_PAD_DP}dp"',
-            f'{indent}    app:activeIndicatorLabelPadding="{NAV_LABEL_GAP_DP}dp"',
-            # Material's own default, written down so the Previewer's rule and
-            # the phone's cannot drift apart on a library upgrade.
-            f'{indent}    app:itemTextAppearanceActiveBoldEnabled='
-            f'"{str(NAV_ACTIVE_LABEL_BOLD).lower()}"',
-            f'{indent}    app:labelVisibilityMode="labeled"',
-            f'{indent}    app:menu="@menu/bottom_nav_menu" />',
-        ]
+        if tab_mode:
+            return tabs_feature.spot_xml(
+                indent, margins=_nav_float['margin'] if _nav_float else None,
+                height_dp=NAV_BAR_DP)
+        return _bottom_nav_bar_xml(styles, bottom_nav_info, indent)
 
     # Mini-player fixo: barra ancorada em baixo (acima do bottom_nav, se houver).
     # Começa escondida (visibility=gone); o onCreate mostra-a quando há música.

@@ -1,26 +1,37 @@
 """From the source to every file of the Android project."""
 import ast
+import contextlib
+import io
 import os
 import re
+import sys
 
 from ..features import push as push_feature
 from ..features import gradient_drawable as gradient_feature
 from ..gradients import gradient_of as _gradient_of
 from ..gradients import layers_of as _gradient_layers_of
 from ..features import pager as pager_feature
+from ..features import motion as motion_feature
+from ..features import press as press_feature
 from ..features import chart as chart_feature
 from ..features import choice as choice_feature
 from ... import choice_rules as _choice_rules
 from ..features import field as field_feature
 from ..features import shimmer as shimmer_feature
+from ..features import glass as glass_feature
 from ..features import web_page as web_page_feature
 from ..features import draw_pad as draw_pad_feature
 from ..features import keyboard as keyboard_feature
 from ..features import code_editor as code_editor_feature
 from ... import field_rules as _field_rules
+from ... import state_rules as _state_rules
 from ..features import sheet as sheet_feature
 from ..features import zoom as zoom_feature
 from ..features import gestures as gestures_feature
+from ..features import list_motion as list_motion_feature
+from ..features import expander as expander_feature
+from ..features import screen_motion as screen_motion_feature
+from ...theme_roles import THEME_ATTRS as _THEME_ATTRS
 from ..features import maps as maps_feature
 from ..features import location_background as location_background_feature
 from ..features import rich_content as rich_content_feature
@@ -31,6 +42,7 @@ from ..features import progress as progress_feature
 from ..features import bluetooth as bluetooth_feature
 from ..features import native as native_feature
 from .. import dead_methods
+from . import typed_locals
 from ..features import native_python as native_python_feature
 from ..features import kit as kit_feature
 from ..features import nfc as nfc_feature
@@ -67,6 +79,7 @@ from ..features import sets as sets_feature
 from ..features import counters as counters_feature
 from ..features import function_values as function_values_feature
 from ..features import use_before_def as use_before_def_feature
+from ..features import redefinitions as redefinitions_feature
 from ..features import notifications as notifications_feature
 from ..features import camera as camera_feature
 from ..features import camera_view as camera_view_feature
@@ -75,6 +88,8 @@ from ..style_parser import (
 )
 from ...layout_engine import is_advanced_container
 from ... import motion
+from ... import icons as icon_catalogue
+from ... import material_symbols
 from ... import theme as _theme
 from ...theme import nav_look as _nav_look
 from ...theme import (
@@ -91,12 +106,13 @@ from ..features import accessibility as accessibility_feature
 
 from .state import (
     _APP_THEME, _ASSET_BASE_DIR, _BODY_KEYS, _BOUND_NAMES, _ELSEWHERE_EMPTY, _FIXED_NUMBER_LISTS,
-    _FN_TARGETS, _GLOBALS, _I18N, _IMPORTED_NAMES, _KIND_RETURNS, _MODULE_KINDS, _MODULE_LISTS,
+    _FN_CALLED, _FN_TARGETS, _GLOBALS, _I18N, _IMPORTED_NAMES, _KIND_RETURNS, _MODULE_KINDS, _MODULE_LISTS,
     _MODULE_STRUCT_TEXT, _MUTATED_LISTS, _NUMBERISH_NAMES, _NUMERIC_CONSTS, _NUMERIC_CONST_TEXT,
-    _NUMERIC_RETURNS, _PARAM_KINDS, _PENDING_TARGETS, _RAW_LOOP_VARS, _SCREEN_GRADIENTS,
-    _SHEET_LAYOUTS, _SINGLETON_CONSTS, _STATE_NAMES, _TRANSPILE_FONTS, _USES_CODE_EDITOR,
-    _USES_CRASH, _USES_FLASHLIGHT, _USES_GRADIENT, _USES_SCAN, _USES_SENSORS, _USES_SHIMMER,
-    _VIEW_COMPS, _VIEW_OWNERS, _WARM_WEB,
+    _NUMBERISH_RETURNS, _NUMERIC_RETURNS, _OWN_T, _PARAM_KINDS, _PENDING_TARGETS, _RAW_LOOP_VARS, _SCREEN_GRADIENTS,
+    _SCREEN_COLORS, _SHEET_LAYOUTS, _SINGLETON_CONSTS, _STATE_NAMES, _TRANSPILE_FONTS, _USES_CODE_EDITOR,
+    _APP_FONT_FAMILY,
+    _USES_CRASH, _USES_FLASHLIGHT, _USES_GLASS, _USES_GRADIENT, _USES_SCAN, _USES_SENSORS,
+    _USES_SHIMMER, _VIEW_COMPS, _VIEW_OWNERS, _WARM_WEB,
 )
 from .style import (
     _INVALID_ALIGNS_REPORTED, _INVALID_COLORS_REPORTED, _INVALID_TRANSFORMS_REPORTED,
@@ -104,6 +120,7 @@ from .style import (
     _get_flex_orientation, _get_style_bg, _get_style_border_color, _get_style_fg,
     _get_style_focus_border_color, _get_style_pressed_color, _open_shadow_clipping,
     _parse_border_width, _parse_padding, _parse_radii, _parse_radius, _resolve_color,
+    _app_font,
 )
 from .resources_xml import (
     _UNKNOWN_ICONS_REPORTED, _emit_font_resources, _generate_anim_xml, _generate_app_bar_menu_xml,
@@ -117,7 +134,7 @@ from .kinds import (
     _fixed_number_lists, _module_kinds, _module_struct_text, _param_kinds, _return_kinds,
 )
 from .statements import (
-    _ITEM_COUNT, _ITEM_SHARED_JAVA, _ITEM_STACK, _cmds_contain_transition, _fn_cmds, _lines_json,
+    _ITEM_COUNT, _ITEM_SHARED_JAVA, _ITEM_STACK, _cmds_contain, _fn_cmds, _lines_json,
     _refuse_missing_service_function, _take_line_marks,
 )
 from .numeric import (
@@ -137,6 +154,9 @@ from .layout_xml import _generate_layout_xml, _generate_list_row_xml, _screen_ov
 from .audit import _audit_accessibility
 from .worker_java import _generate_worker_java
 from .activity_java import _generate_activity_java
+from .activity_java.on_create import tabs_host_bar_lines
+from .layout_xml import _bottom_nav_bar_xml
+from ..features import tabs as tabs_feature
 
 
 def _report_unknown_call_arguments(tree):
@@ -174,6 +194,8 @@ def _install_analysis_globals(analysis):
     _APP_THEME[0] = analysis["declared_theme"]
     _ASSET_BASE_DIR[0] = analysis["asset_base_dir"]
     _TRANSPILE_FONTS[0] = analysis["transpiler"].fonts
+    _APP_FONT_FAMILY[0] = (analysis["styles"].get('body') or {}).get('font-family')
+    icon_catalogue.use_set(getattr(analysis["declared_theme"], "icons", None))
 
 
 def _prepare_android_analysis(python_code, source_name="writehere.py",
@@ -194,6 +216,7 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     # They are still per-compilation, but now every backend enters through this
     # function instead of maintaining its own subtly different reset list.
     _UNKNOWN_ICONS_REPORTED.clear()
+    material_symbols.MISSING.clear()
     _INVALID_COLORS_REPORTED.clear()
     _INVALID_TRANSFORMS_REPORTED.clear()
     _INVALID_ALIGNS_REPORTED.clear()
@@ -210,7 +233,9 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     _USES_GRADIENT[0] = False
     _USES_CODE_EDITOR[0] = False
     _USES_SHIMMER[0] = False
+    _USES_GLASS[0] = False
     _SCREEN_GRADIENTS[0] = {}
+    _SCREEN_COLORS[0] = {}
 
     style_match = re.search(
         r'style\s*=\s*"""(.*?)"""', python_code, re.DOTALL,
@@ -234,6 +259,9 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     # Helper modules sitting next to the application are spliced in here, so
     # every pass below still receives one module.
     tree = modules_feature.merge(tree, asset_base_dir)
+    # def f() twice, with _f = f between them: the first gets a name of its
+    # own, or the second, calling _f(), called itself (locale.localeconv).
+    tree = redefinitions_feature.rename(tree)
     # default = "x", R = 6371, org = ...: a Java keyword, or a name the
     # generated Java uses itself (R.id, org.json). Renamed to default_ before
     # anything reads the module; javac stopped on them.
@@ -306,6 +334,7 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     # value is its name, and a call of a value goes through _apkpyCall.
     tree = function_values_feature.rewrite(tree)
     _FN_TARGETS[0] = function_values_feature.targets(tree)
+    _FN_CALLED[0] = function_values_feature.calls_values(tree)
     # try ... else becomes a flag, raise X from Y raises X.
     tree = errors_feature.desugar(tree)
     # for ... else / while ... else: a flag that each break of the loop
@@ -338,8 +367,11 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     contacts_feature.validate(tree)
     camera_view_feature.validate_callbacks(tree)
     _report_unknown_call_arguments(tree)
+    _OWN_T[0] = any(isinstance(n, ast.FunctionDef) and n.name == 't' for n in tree.body)
     declared_theme = theme_from_ast(tree)
     _APP_THEME[0] = declared_theme
+    # Theme(icons=): before the reader, which checks the icons it is given.
+    icon_catalogue.use_set(getattr(declared_theme, "icons", None))
     styles = apply_theme(styles, declared_theme)
     transpiler = MultiScreenTranspiler(styles=styles)
     # A command inside a row= passes the row's item to a function that takes
@@ -384,13 +416,17 @@ def _prepare_android_analysis(python_code, source_name="writehere.py",
     transpiler.prescan_mutated_lists(tree)
     transpiler.prescan_numeric_args(tree)
     transpiler.prescan_own_names(tree)
+    transpiler.prescan_component_names(tree)
     transpiler.field_targets = field_feature.prescan(tree)
     transpiler.uses_zoom = zoom_feature.uses(tree)
     draw_pad_feature.prescan(tree)
     keyboard_feature.prescan(tree)
     _NUMERIC_CONSTS[0] = dict(transpiler.numeric_constants)
     _NUMERIC_CONST_TEXT[0] = dict(transpiler.numeric_constant_text)
-    _NUMERIC_RETURNS[0] = dict(getattr(transpiler, 'numeric_returns', {}) or {})
+    _NUMBERISH_RETURNS[0] = set(getattr(transpiler, 'numeric_uncertain_returns', ()) or ())
+    _NUMERIC_RETURNS[0] = {name: kind for name, kind
+                           in (getattr(transpiler, 'numeric_returns', {}) or {}).items()
+                           if name not in _NUMBERISH_RETURNS[0]}
     _GLOBALS[0] = _prescan_globals(
         tree, _numeric_body_names(tree), _NUMERIC_RETURNS[0],
         getattr(transpiler, 'numeric_params', {}))
@@ -489,9 +525,35 @@ def _keep_app_files_xml(output_files):
             '    tools:keep="%s" />\n' % ",".join(sorted(kept)))
 
 
+_KEEP_ACTIVITIES = object()
+
+
 def translate_python_to_android(python_code, package="com.apkpy.app",
                                 source_name="writehere.py", *,
                                 project_root=None, _analysis=None):
+    """Every file of the Android project, by its path; see _translate_android.
+
+    The bottom bar's tabs are made as pages of one Activity when they can be
+    (features/tabs.py). When a tab turns out to need an Activity of its own,
+    the app is made again from the source, each tab an Activity as before;
+    what the first try said is said only if it is the one kept, so a warning
+    is never given twice.
+    """
+    said, said_wrong = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said_wrong):
+        files = _translate_android(python_code, package, source_name,
+                                   project_root=project_root, _analysis=_analysis)
+    if files is not _KEEP_ACTIVITIES:
+        sys.stdout.write(said.getvalue())
+        sys.stderr.write(said_wrong.getvalue())
+        return files
+    return _translate_android(python_code, package, source_name,
+                              project_root=project_root, _tabs=False)
+
+
+def _translate_android(python_code, package="com.apkpy.app",
+                       source_name="writehere.py", *,
+                       project_root=None, _analysis=None, _tabs=True):
     """
     Analisa código Python com múltiplos Screens e devolve um dicionário
     com todos os ficheiros gerados:
@@ -507,6 +569,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
 
     Retorna None se não encontrar nenhum Screen no código.
     """
+    # Theme(icons=) is this app's; a Previewer in the same process keeps its own.
+    _previous_icons = icon_catalogue.theme_set()
     try:
         # ``_analysis`` is an internal bridge for AppIR.  It lets the Studio
         # preview and the Java/XML backend consume the exact same compiler
@@ -534,6 +598,14 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         screen_ids      = list(transpiler.screens.values())
         start_screen_id = transpiler.start_screen_id or screen_ids[0]
         output_files    = {}
+        _orientations = kit_feature.manifest_orientations(
+            screen_ids, transpiler.screen_orientation, transpiler.app_orientation)
+        # The bottom bar's tabs in one Activity (features/tabs.py); an app with
+        # a drawer, or tabs turned different ways, keeps an Activity per tab.
+        _tab_ids = []
+        if (_tabs and tabs_feature.applies(transpiler.bottom_nav, transpiler.drawer, _orientations)
+                and all(_sid in screen_ids for _sid in transpiler.bottom_nav['screen_ids'])):
+            _tab_ids = list(transpiler.bottom_nav['screen_ids'])
         _notifications_enabled = notifications_feature.used(tree)
         _camera_enabled = camera_feature.used(tree) or camera_view_feature.used(tree)
         _nfc_enabled = nfc_feature.commands_use_nfc(transpiler.functions, transpiler.module_init_cmds)
@@ -666,15 +738,22 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         if needs_advanced_layout:
             output_files["java/ApkpyLayout.java"] = _generate_apkpy_layout_java(package)
 
+        def _has_expander(comps):
+            return any(c.get('_expander') or _has_expander(c.get('children', [])) for c in comps)
+        if any(_has_expander(transpiler.screen_components.get(sid, [])) for sid in screen_ids):
+            output_files["java/ApkpyExpander.java"] = expander_feature.java_source(
+                package, app_font=bool(_app_font()))
         def _has_pager(comps):
             return any(c.get('_pager') or _has_pager(c.get('children', [])) for c in comps)
         if any(_has_pager(transpiler.screen_components.get(sid, [])) for sid in screen_ids):
-            output_files["java/ApkpyPager.java"] = pager_feature.generate_java(package)
+            output_files["java/ApkpyPager.java"] = pager_feature.generate_java(
+                package, styles.get('__theme__', {}).get('motion'))
         def _has_chart(comps):
             return any(c.get('comp_type') == 'chart' or _has_chart(c.get('children', []))
                        for c in comps)
         if any(_has_chart(transpiler.screen_components.get(sid, [])) for sid in screen_ids):
-            output_files["java/ApkpyChart.java"] = chart_feature.generate_java(package)
+            output_files["java/ApkpyChart.java"] = chart_feature.generate_java(
+                package, styles.get('__theme__', {}).get('motion'))
         if any(web_page_feature.uses(transpiler.screen_components.get(sid, []))
                for sid in screen_ids):
             output_files[web_page_feature.JAVA_FILE] = web_page_feature.java_source(package)
@@ -691,7 +770,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                for sid in screen_ids):
             output_files["java/ApkpyField.java"] = field_feature.java_source(package)
         if getattr(transpiler, 'uses_zoom', False):
-            output_files["java/ApkpyZoom.java"] = zoom_feature.java_source(package)
+            output_files["java/ApkpyZoom.java"] = zoom_feature.java_source(
+                package, styles.get('__theme__', {}).get('motion'))
         def _has_gestures(comps):
             return any(gestures_feature.uses_gestures(c) or _has_gestures(c.get('children', []))
                        for c in comps)
@@ -701,42 +781,18 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         # Gerar ficheiros de animação XML
         # Screen transitions. Emitted only for the kinds actually used, so an
         # app that never asks for one gains no res/anim at all.
-        _used_transitions = set()
-        for _cmds in [transpiler.module_init_cmds] + [
-                _fn_cmds(_b) for _b in transpiler.functions.values()]:
-            for _kind in ('slide', 'slide_up'):
-                if _cmds_contain_transition(_cmds, _kind):
-                    _used_transitions.add(_kind)
-        # ``screen.on_click_navigate(button=, to=, transition=)`` does not
-        # become a command inside a function -- it is a navigation entry -- so
-        # scanning only the function bodies left the generated Java pointing at
-        # R.anim resources that were never written.
-        for _nav in transpiler.navigations:
-            if _nav.get('transition') in ('slide', 'slide_up'):
-                _used_transitions.add(_nav['transition'])
-        _slide_ms = motion.duration('screen', styles.get('__theme__', {}).get('motion'))
-        for _kind in sorted(_used_transitions):
-            _axis = 'X' if _kind == 'slide' else 'Y'
-            output_files[f"res/anim/apkpy_{_kind}_enter.xml"] = (
-                '<?xml version="1.0" encoding="utf-8"?>\n'
-                '<set xmlns:android="http://schemas.android.com/apk/res/android"\n'
-                f'    android:interpolator="{motion.android_interpolator()}">\n'
-                f'    <translate android:from{_axis}Delta="100%" android:to{_axis}Delta="0%"\n'
-                f'        android:duration="{_slide_ms}" />\n'
-                '</set>\n'
-            )
-            output_files[f"res/anim/apkpy_{_kind}_exit.xml"] = (
-                '<?xml version="1.0" encoding="utf-8"?>\n'
-                '<set xmlns:android="http://schemas.android.com/apk/res/android"\n'
-                f'    android:interpolator="{motion.android_interpolator()}">\n'
-                f'    <translate android:from{_axis}Delta="0%" android:to{_axis}Delta="-30%"\n'
-                f'        android:duration="{_slide_ms}" />\n'
-                '</set>\n'
-            )
+        _heroes = screen_motion_feature.heroes_by_screen(transpiler.screen_components, styles)
+        _used_transitions = screen_motion_feature.kinds_used(
+            {_name: _fn_cmds(_b) for _name, _b in transpiler.functions.items()},
+            transpiler.module_init_cmds, transpiler.navigations, styles)
+        if _used_transitions:
+            output_files.update(screen_motion_feature.anim_files(
+                _used_transitions, styles.get('__theme__', {}).get('motion')))
+        if _used_transitions or _heroes:
+            output_files["java/ApkpyScreenMotion.java"] = screen_motion_feature.java_source(package)
 
-        for anim_name, frames in keyframes.items():
-            safe_name = anim_name.lower().replace('-', '_')
-            output_files[f"res/anim/{safe_name}.xml"] = _generate_anim_xml(frames)
+        # @keyframes play through ApkpyMotion.keyframes() since 1.16 (the
+        # stops, the curve, the delay, the repeats): no res/anim of their own.
 
         # ── Background services (service.every → androidx.work.Worker) ────────
         resolved_services = []
@@ -904,6 +960,12 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                         bc = _get_style_border_color(s)
                         bw = _parse_border_width(s)
                         pc = _get_style_pressed_color(s)
+                        # :disabled (state_rules.py): the item the selector
+                        # shows while the view is setEnabled(false).
+                        _off = _state_rules.block(styles, ctype, comp_id, 'disabled')
+                        _off_look = ((_resolve_color(_get_style_bg(_off)) if _get_style_bg(_off) else None,
+                                      _get_style_border_color(_off))
+                                     if (_get_style_bg(_off) or _get_style_border_color(_off)) else None)
                         # Gera o drawable quando há radius, COR DE FUNDO, borda ou
                         # pressed-color — não só quando há radius. Senão um botão com
                         # background-color sem border-radius caía no botão cinzento
@@ -920,7 +982,7 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                         _grad = _gradient_of(component_style(
                             styles, ctype, comp_id, include_body=False,
                             variant=comp.get('variant') if ctype in ('button', 'card') else None))
-                        if radius > 0 or bg or pc or (bc and bw) or _grad:
+                        if radius > 0 or bg or pc or (bc and bw) or _grad or _off_look:
                             _shape_counter[0] += 1
                             color = _resolve_color(bg) if bg else '#00000000'
                             fc = _get_style_focus_border_color(s)
@@ -954,9 +1016,15 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                                             gradient_feature.default_ripple(_grad, _resolve_color)
                                             if ctype == 'button' else None))
                             else:
+                                # The pressed colour fades in the press moment
+                                # (or the background's transition:), as the
+                                # Previewer's tint does.
                                 drawable_xml = _generate_drawable_xml(
                                     color, _parse_radii(s), border_color=bc, border_width=bw,
-                                    pressed_color=pc, focus_color=fc, padding=pd
+                                    pressed_color=pc, focus_color=fc, padding=pd,
+                                    disabled=_off_look,
+                                    fade_ms=_state_rules.press_fade_ms(
+                                        s, styles.get('__theme__', {}).get('motion')) if pc else 0,
                                 )
                             comp['_drawable'] = _register_screen_drawable(
                                 drawable_name, drawable_xml, sid)
@@ -1220,6 +1288,9 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                 lifecycle_info=transpiler.screen_lifecycles.get(sid),
                 data_observers=transpiler.data_observers,
                 job_observers=transpiler.job_observers,
+                keyframes=keyframes,
+                heroes=screen_motion_feature.heroes_by_screen(transpiler.screen_components, styles),
+                tab_mode=sid in _tab_ids,
             )
             output_files[f"java/Screen_{sid}Activity.java"] = java_content
             if _notifications_enabled:
@@ -1228,6 +1299,14 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                 output_files[f"java/Screen_{sid}Activity.java"] = camera_feature.integrate_activity(output_files[f"java/Screen_{sid}Activity.java"])
             if _contacts_enabled:
                 output_files[f"java/Screen_{sid}Activity.java"] = contacts_feature.integrate_activity(output_files[f"java/Screen_{sid}Activity.java"])
+            if sid in _tab_ids:
+                # A page of the tabs' host: what asked for an Activity asks the
+                # host now, unless it needs one of its own (features/tabs.py).
+                _tab_java = tabs_feature.adapt_tab_java(
+                    output_files[f"java/Screen_{sid}Activity.java"], f"Screen_{sid}Activity")
+                if tabs_feature.needs_an_activity(_tab_java, f"Screen_{sid}Activity"):
+                    raise tabs_feature.KeepActivities(sid)
+                output_files[f"java/Screen_{sid}Activity.java"] = _tab_java
 
             # XML Layout
             bg_image = transpiler.screen_bg_images.get(sid)
@@ -1237,6 +1316,7 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                 bottom_nav_info=_nav_for_screen, mini_player_info=_mp_for_screen,
                 viewport=(411, 914), package=package,
                 app_bar_info=_app_bar_for_screen,
+                tab_mode=sid in _tab_ids,
             )
             if transpiler.drawer:
                 # The panel wraps the finished screen rather than being woven
@@ -1251,6 +1331,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             output_files[f"res/layout/activity_screen_{sid}.xml"] = xml_content
             for _grad_name, _grad_xml in _SCREEN_GRADIENTS[0].items():
                 output_files[f"res/drawable/{_grad_name}.xml"] = _grad_xml
+            for _colour_name, _colour_xml in _SCREEN_COLORS[0].items():
+                output_files[f"res/color/{_colour_name}.xml"] = _colour_xml
             for _sheet_name, _sheet_xml in _SHEET_LAYOUTS[0].items():
                 output_files[f"res/layout/{sheet_feature.layout_name(sid, _sheet_name)}.xml"] = _sheet_xml
                 _sheet_own = _get_style_bg(component_style(
@@ -1299,6 +1381,7 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                         mini_player_info=_mp_for_screen,
                         viewport=viewport, package=package,
                         app_bar_info=_app_bar_for_screen,
+                        tab_mode=sid in _tab_ids,
                     )
                     for _sheet_name, _sheet_xml in _SHEET_LAYOUTS[0].items():
                         output_files[f"{folder}/{sheet_feature.layout_name(sid, _sheet_name)}.xml"] = _sheet_xml
@@ -1395,7 +1478,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                         )
                     # Recolher styles para ShapeableImageView (border-radius)
                     if comp.get('_shape_style_name') and comp.get('_shape_radius', 0) > 0:
-                        shape_styles.append((comp['_shape_style_name'], comp['_shape_radius']))
+                        shape_styles.append((comp['_shape_style_name'],
+                                             '50%' if comp.get('_shape_circle') else comp['_shape_radius']))
                 elif comp['comp_type'] == 'video':
                     poster = comp.get('poster')
                     if poster and not str(poster).startswith(('http://', 'https://')):
@@ -1414,7 +1498,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             for _vc in _every_comp(transpiler.screen_components.get(sid, [])):
                 for _part in (_row_components(_vc['row']) if _vc.get('row') else ()):
                     if _part.get('comp_type') == 'image' and _part.get('_shape_style_name')                             and _part.get('_shape_radius', 0) > 0:
-                        shape_styles.append((_part['_shape_style_name'], _part['_shape_radius']))
+                        shape_styles.append((_part['_shape_style_name'],
+                                             '50%' if _part.get('_shape_circle') else _part['_shape_radius']))
         def _card_covers(comp_list, found):
             # grid() and carousel() cards name their covers in item dicts. A
             # local one was never packaged, and the phone looked for it as a
@@ -1457,7 +1542,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                     shape_lines += [
                         f'    <style name="{style_name}" parent="">',
                         f'        <item name="cornerFamily">rounded</item>',
-                        f'        <item name="cornerSize">{radius}dp</item>',
+                        f'        <item name="cornerSize">'
+                        f'{radius if str(radius).endswith("%") else str(radius) + "dp"}</item>',
                         f'    </style>',
                     ]
             shape_lines.append('</resources>')
@@ -1507,7 +1593,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         # that never declared a Theme, which is the half of the test suite that
         # would not have caught it.
         _theme_tokens = {
-            **{k: str(v) for k, v in _theme._PALETTES['light'].items()},
+            **{k: str(v) for k, v in _theme.Theme().tokens.items()
+               if k in _THEMED_COLOR_TOKENS},
             'mode': 'light',
             **styles.get('__theme__', {}),
         }
@@ -1527,6 +1614,9 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                     '    <color name="apkpy_%s">%s</color>'
                     % (key, _resolve_color(str(values[key])))
                 )
+            # Material's pressed state: the text colour at 12%.
+            lines.append('    <color name="apkpy_state_layer">#1F%s</color>'
+                         % _resolve_color(str(values['text']))[-6:])
             lines.append('</resources>')
             return '\n'.join(lines)
 
@@ -1561,26 +1651,48 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         output_files['res/values-night/apkpy_theme.xml'] = _color_table(
             _night_tokens
         )
+        # Theme(dynamic=True): from Android 12 the same names answer with the
+        # wallpaper's colours. -night-v31 too, because a night qualifier
+        # outranks a version one and values-night would win in dark mode.
+        if _declared is not None and _declared.dynamic:
+            def _dynamic_table(dark):
+                table = _declared.dynamic_colors(dark)
+                return '\n'.join(
+                    ['<?xml version="1.0" encoding="utf-8"?>', '<resources>']
+                    + ['    <color name="apkpy_%s">@color/%s</color>' % (key, table[key])
+                       for key in _color_keys if key in table]
+                    + ['</resources>'])
+            output_files['res/values-v31/apkpy_dynamic.xml'] = _dynamic_table(False)
+            output_files['res/values-night-v31/apkpy_dynamic.xml'] = _dynamic_table(True)
 
-        # Typefaces: the files themselves plus the family that maps
-        # weights onto them. Nothing is written when nobody called font().
-        _emit_font_resources(transpiler.fonts, output_files)
+        # The app's typeface, for every text with no family of its own. Only
+        # android:fontFamily: AppCompat prefers the app: attribute even from
+        # the theme, and would put it over a layout's own "monospace".
+        _theme_font = _app_font()
 
         def _theme_style(light_bars):
             return '\n'.join([
             '<?xml version="1.0" encoding="utf-8"?>',
             '<resources>',
-            '    <style name="Theme.App" parent="Theme.MaterialComponents.DayNight.NoActionBar">',
+            '    <style name="Theme.App" parent="Theme.Material3.DayNight.NoActionBar">',
             '        <item name="colorPrimary">@color/apkpy_primary</item>',
             '        <item name="colorPrimaryVariant">@color/apkpy_primary</item>',
             '        <item name="colorOnPrimary">@color/apkpy_on_primary</item>',
             '        <item name="colorSecondary">@color/apkpy_secondary</item>',
             '        <item name="colorSecondaryVariant">@color/apkpy_secondary</item>',
-            '        <item name="colorOnSecondary">@color/apkpy_text</item>',
+            '        <item name="colorOnSecondary">@color/apkpy_on_secondary</item>',
             '        <item name="colorSurface">@color/apkpy_surface</item>',
+            # Material mixes the primary colour into a raised surface: a bar
+            # or a card written #FFFFFF came out pink beside an orange
+            # primary, and #18181B violet. The colour written is the one
+            # drawn, as in the Previewer.
+            '        <item name="elevationOverlayEnabled">false</item>',
             '        <item name="colorOnSurface">@color/apkpy_text</item>',
             '        <item name="android:colorBackground">@color/apkpy_background</item>',
             '        <item name="colorError">@color/apkpy_error</item>',
+            # Every role, or a widget that reads one gets Material's purple.
+            *('        <item name="%s">@color/apkpy_%s</item>' % pair
+              for pair in _THEME_ATTRS),
             '        <item name="android:windowBackground">@color/apkpy_background</item>',
             # Activities with an app bar draw that surface behind the status
             # icons; screens without one set their opaque colour in Java.
@@ -1590,6 +1702,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             f'        <item name="android:windowLightNavigationBar">{light_bars}</item>',
             '        <item name="windowActionModeOverlay">true</item>',
             '        <item name="android:windowNoTitle">true</item>',
+            *(['        <item name="android:fontFamily">%s</item>' % _theme_font]
+              if _theme_font else []),
             '    </style>',
             '</resources>',
         ])
@@ -1642,10 +1756,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             _nav_inactive = _resolve_color(_nav_inactive)
             _nav_indicator = transpiler.bottom_nav.get('indicator', 'pill')
             if _nav_indicator == 'pill':
-                # parent="" with explicit values: itemActiveIndicatorStyle is a
-                # NavigationBarView attribute (Material 1.6+), but the Material 3
-                # parent style resolves theme attributes this app does not have,
-                # since the generated theme is Theme.MaterialComponents.
+                # parent="" with explicit values: the pill is the bar's own
+                # colour and size, whatever the theme would give it.
                 output_files["res/values/apkpy_nav.xml"] = (
                     '<?xml version="1.0" encoding="utf-8"?>\n'
                     '<resources>\n'
@@ -1708,7 +1820,7 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             )
             output_files['res/values/apkpy_drawer.xml'] = (
                 _generate_drawer_item_style_xml(int(round(
-                    _length_px(_drawer_style.get('item-size'), 15))))
+                    _length_px(_drawer_style.get('item-size'), 15))), _app_font())
             )
             for _sid, _icon in zip(_drawer['screen_ids'], _drawer['icons']):
                 output_files[
@@ -1809,6 +1921,19 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
         if any(_any_rich_list(transpiler.screen_components.get(sid, [])) for sid in screen_ids):
             output_files["res/layout/apkpy_list_row.xml"] = _generate_list_row_xml()
 
+        if _tab_ids:
+            # The host of the tabs: the bar, made once, over a page per tab.
+            _bar_setup, _bar_look, _bar_switch = tabs_host_bar_lines(styles)
+            output_files["java/%s.java" % tabs_feature.BASE] = tabs_feature.base_java(package)
+            output_files["java/%s.java" % tabs_feature.NAME] = tabs_feature.host_java(
+                package, _tab_ids,
+                _tab_ids.index(start_screen_id) if start_screen_id in _tab_ids else 0,
+                _bar_setup, look_lines=_bar_look, switch_lines=_bar_switch,
+                heroes=bool(screen_motion_feature.heroes_by_screen(
+                    transpiler.screen_components, styles)))
+            output_files["res/layout/%s.xml" % tabs_feature.LAYOUT] = tabs_feature.host_layout_xml(
+                _bottom_nav_bar_xml(styles, transpiler.bottom_nav, '    ', in_frame=True))
+
         # AndroidManifest
         output_files["AndroidManifest.xml"] = _generate_manifest(
             screen_ids, start_screen_id, package, transpiler.declared_permissions,
@@ -1821,8 +1946,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             pinned=bool(transpiler.pinned_hosts),
             needs_flash=_uses_flashlight,
             sensors_used=_sensors_in_app,
-            orientations=kit_feature.manifest_orientations(
-                screen_ids, transpiler.screen_orientation, transpiler.app_orientation),
+            orientations=_orientations,
+            tab_ids=_tab_ids,
         )
         if _notifications_enabled:
             output_files["AndroidManifest.xml"] = notifications_feature.integrate_manifest(
@@ -1904,6 +2029,9 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             output_files[code_editor_feature.JAVA_FILE] = code_editor_feature.java_source(package)
         if _USES_SHIMMER[0]:
             output_files[shimmer_feature.JAVA_FILE] = shimmer_feature.java_source(package)
+        if _USES_GLASS[0]:
+            output_files[glass_feature.JAVA_FILE] = glass_feature.java_source(
+                package, styles.get('__theme__', {}).get('motion'))
         if _USES_GRADIENT[0]:
             output_files[gradient_feature.JAVA_FILE] = gradient_feature.java_class(package)
             output_files[gradient_feature.ATTRS_FILE] = gradient_feature.attrs_xml()
@@ -1917,7 +2045,59 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                                + list(_emitted_jobs)]
         for _class_file in _generated_classes:
             if isinstance(output_files.get(_class_file), str):
-                output_files[_class_file] = dead_methods.drop_unreached(output_files[_class_file])
+                # Locals whose writes prove a type stop being text, before
+                # the unreached helpers go: the typed ones call some of them.
+                output_files[_class_file] = dead_methods.drop_unreached(
+                    typed_locals.tighten(output_files[_class_file]))
+        _typed_text = [output_files[_class_file] for _class_file in _generated_classes
+                       if isinstance(output_files.get(_class_file), str)]
+        _typed_live = any(typed_locals.uses_live(_text) for _text in _typed_text)
+        if _typed_live or any(typed_locals.uses_list(_text) for _text in _typed_text):
+            output_files['java/ApkpyList.java'] = typed_locals.list_java(package)
+        if _typed_live or any(typed_locals.uses_dict(_text) for _text in _typed_text):
+            output_files['java/ApkpyDict.java'] = typed_locals.dict_java(package)
+        if _typed_live:
+            # A list in a field or at the top of the file stays a list.
+            if 'java/ApkpyReactiveState.java' in output_files:
+                output_files['java/ApkpyReactiveState.java'] = typed_locals.live_state(
+                    output_files['java/ApkpyReactiveState.java'])
+            if 'java/ApkpyObjects.java' in output_files:
+                output_files['java/ApkpyObjects.java'] = typed_locals.live_objects(
+                    output_files['java/ApkpyObjects.java'])
+        # animate(), @keyframes and transition: in set_state() all go through
+        # ApkpyMotion and its curves (core/features/motion.py): shipped when
+        # the Java that is left uses them, and only then.
+        if any('ApkpyMotion.' in output_files[_class_file] for _class_file in _generated_classes
+               if isinstance(output_files.get(_class_file), str)):
+            output_files['java/ApkpyMotion.java'] = motion_feature.motion_java(package)
+            output_files['java/ApkpyEase.java'] = motion_feature.ease_java(package)
+        # press: scale is one animator for the whole app.
+        if any(press_feature.ANIMATOR in _text for _name, _text in output_files.items()
+               if _name.startswith('res/layout/') and isinstance(_text, str)):
+            output_files[press_feature.ANIMATOR_FILE] = press_feature.animator_xml(
+                styles.get('__theme__', {}).get('motion'))
+        # The rows of a list that arrive and leave (appear=).
+        if any('ApkpyItemMotion.' in output_files[_class_file] for _class_file in _generated_classes
+               if isinstance(output_files.get(_class_file), str)):
+            output_files['java/ApkpyItemMotion.java'] = list_motion_feature.java_source(package)
+        # A fixed class can use the curves by itself (ApkpyChart's moving bars).
+        if 'java/ApkpyEase.java' not in output_files and any(
+                'ApkpyEase' in _text for _name, _text in output_files.items()
+                if _name.endswith('.java') and isinstance(_text, str)):
+            output_files['java/ApkpyEase.java'] = motion_feature.ease_java(package)
+        # Typefaces: the files themselves plus the families that map weights
+        # onto them. Last, when every weight something asked for is known.
+        # Nothing is written when nobody called font() or chose a family.
+        _emit_font_resources(transpiler.fonts, output_files, _app_font())
+        if material_symbols.MISSING:
+            print('[apkpy] Not on this computer yet, and could not be fetched: %s (%s). '
+                  "ApkPy's own icons stand in for them until they can be."
+                  % (', '.join(material_symbols.MISSING),
+                     next(iter(material_symbols.MISSING.values()))))
+        # R = random.randint(1, 6) at the top, read by a function: refused
+        # here, where the Java shows the name used and never declared.
+        module_flow_feature.refuse_dropped_reads(
+            tree, getattr(transpiler, 'dropped_top_values', ()), output_files)
         _lines_map = _take_line_marks(output_files, source_name)
         if _lines_map:
             output_files['apkpy/lines.json'] = _lines_json(
@@ -1927,6 +2107,8 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
             output_files['res/raw/apkpy_app_keep.xml'] = _app_keep
         return output_files
 
+    except tabs_feature.KeepActivities:
+        return _KEEP_ACTIVITIES
     except Exception as e:
         return {
             "error.txt": format_exception(
@@ -1934,3 +2116,6 @@ def translate_python_to_android(python_code, package="com.apkpy.app",
                 source_code=python_code, filename=source_name,
             )
         }
+    finally:
+        icon_catalogue.use_set(_previous_icons)
+

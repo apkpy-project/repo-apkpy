@@ -36,6 +36,9 @@ def used_by(components, functions, module_commands=None):
                     and needs_text_state(component))
             ):
                 return True
+            # set_value(animate=): the same write, made a moment later.
+            if isinstance(command.get("inner"), dict) and walk([command["inner"]]):
+                return True
             if any(walk(command.get(key)) for key in BODY_KEYS):
                 return True
         return False

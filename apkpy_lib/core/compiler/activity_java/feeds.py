@@ -3,6 +3,7 @@ import ast
 import json
 
 from ...features import feeds as feeds_feature
+from ...features import kept_lists as kept_lists_feature
 from .... import motion
 from ....theme import AVATAR_PALETTE, avatar_text_color
 from ..expressions import (
@@ -114,7 +115,7 @@ class Feeds:
         lines.append("            android.widget.TextView view = new android.widget.TextView(context);")
         lines.append("            view.setTextSize(size); view.setTextColor(color); view.setMaxLines(maxLines);")
         lines.append("            view.setEllipsize(android.text.TextUtils.TruncateAt.END);")
-        lines.append("            if (bold) view.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);")
+        lines.append("            if (bold) view.setTypeface(view.getTypeface(), android.graphics.Typeface.BOLD);")
         lines.append("            return view;")
         lines.append("        }")
         lines.append("")
@@ -152,7 +153,7 @@ class Feeds:
             lines.append("            if (avatarPattern != null && !avatarPattern.isEmpty()) {")
             lines.append("                avatar = new android.widget.TextView(context);")
             lines.append("                avatar.setTextSize(15);")
-            lines.append("                avatar.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);")
+            lines.append("                avatar.setTypeface(avatar.getTypeface(), android.graphics.Typeface.BOLD);")
             lines.append("                avatar.setGravity(android.view.Gravity.CENTER);")
             lines.append("                int avatarSize = dp(parent, 40);")
             lines.append("                android.widget.LinearLayout.LayoutParams avatarParams =")
@@ -227,7 +228,7 @@ class Feeds:
             lines.append("                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);")
             lines.append("                trailParams.leftMargin = dp(parent, 8); trailParams.gravity = android.view.Gravity.TOP;")
             lines.append("                trail.setLayoutParams(trailParams);")
-            lines.append("                meta.setTypeface(android.graphics.Typeface.DEFAULT); meta.setGravity(android.view.Gravity.END);")
+            lines.append("                meta.setTypeface(android.graphics.Typeface.create(meta.getTypeface(), android.graphics.Typeface.NORMAL)); meta.setGravity(android.view.Gravity.END);")
             lines.append("                // Its own width: a vertical LinearLayout gives a child without")
             lines.append("                // params MATCH_PARENT, and the time shrank to the badge's 20dp (\"2...\").")
             lines.append("                meta.setLayoutParams(new android.widget.LinearLayout.LayoutParams(")
@@ -532,6 +533,8 @@ class Feeds:
             _emit_items_into(
                 f"{jv}_items", command.get('items_node'), suffix
             )
+            if kept_lists_feature.reloads(self, component):
+                kept_lists_feature.guard_append(lines, indent, jv, start_var)
             lines.append(
                 f"{indent}int {inserted_var} = "
                 f"{jv}_items.size() - {start_var};"
@@ -569,6 +572,8 @@ class Feeds:
             indent = inner
             _emit_items_into(page, command.get('items_node'), suffix)
             indent = old_indent
+            if kept_lists_feature.reloads(self, component):
+                kept_lists_feature.guard_prepend(lines, inner, jv, page)
             lines.append(
                 f"{inner}int {count} = {page}.size();"
             )

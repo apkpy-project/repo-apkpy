@@ -78,15 +78,19 @@ class TheSuggestionHasToBeWorthReading(unittest.TestCase):
 
     def test_a_browser_property_with_no_equivalent_suggests_nothing(self):
         from apkpy_lib.core.style_parser import _PROPERTY_HINTS
-        # difflib offers `text-transform` for `transform`, which sets the
-        # casing of a label and has nothing to do with moving one.
-        self.assertIn('transform', _PROPERTY_HINTS)
-        self.assertIsNone(_PROPERTY_HINTS['transform'])
+        # difflib offers `box-shadow` for `text-shadow`, which would put a
+        # shadow on the box when the text was meant. (`transform` was the
+        # example here until 1.16, when it became a word ApkPy knows.)
+        self.assertIn('text-shadow', _PROPERTY_HINTS)
+        self.assertIsNone(_PROPERTY_HINTS['text-shadow'])
+        self.assertNotIn('transform', _PROPERTY_HINTS)
 
     def test_the_names_people_actually_reach_for_point_somewhere(self):
         from apkpy_lib.core.style_parser import _PROPERTY_HINTS
-        self.assertEqual(_PROPERTY_HINTS['elevation'], 'box-shadow')
         self.assertEqual(_PROPERTY_HINTS['shadow'], 'box-shadow')
+        # `elevation` was pointed at box-shadow until it became a property of
+        # its own (Material's levels, 1.16).
+        self.assertNotIn('elevation', _PROPERTY_HINTS)
         # `background` was pointed at background-color until it became a
         # property of its own (a colour or a gradient, 1.15).
         self.assertNotIn('background', _PROPERTY_HINTS)

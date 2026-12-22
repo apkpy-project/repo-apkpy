@@ -7,11 +7,12 @@ from . import engine
 from .compiler import app as app_reader
 from .compiler import bundle, pack, reader
 from .errors import GameError
-from .model import ActionValue, EntityModel, TextRef
+from .model import ActionValue, ComponentValue, EntityModel, TextRef
 
 
 def _walk_values(model):
-    """Every action and text the game uses: in scenes, entities, children, templates (spawn, Spawner) and rules."""
+    """Every component, action and text the game uses: in scenes, entities, children, templates (spawn, Spawner)
+    and rules."""
     def value(v):
         if isinstance(v, TextRef):
             yield v
@@ -34,6 +35,7 @@ def _walk_values(model):
 
     def entity(e):
         for c in e.components:
+            yield c
             for v in c.values.values():
                 for y in value(v):
                     yield y
@@ -51,6 +53,21 @@ def _walk_values(model):
         for e in s.entities:
             for y in entity(e):
                 yield y
+
+
+def device_needs(model, files):
+    """What of the phone the game uses, for the manifest and the engine: {"vibrate": bool, "tilt": bool}.
+    files: the scripts translated to Java (their calls of game.vibrate() and input.tilt_x() count)."""
+    needs = {"vibrate": False, "tilt": False}
+    for value in _walk_values(model):
+        if isinstance(value, ActionValue) and value.do == "vibrate":
+            needs["vibrate"] = True
+        if isinstance(value, ComponentValue) and value.type == "TopDownController" and value.values.get("input") == "tilt":
+            needs["tilt"] = True
+    for java in files.values():
+        needs["vibrate"] = needs["vibrate"] or "game().vibrate(" in java
+        needs["tilt"] = needs["tilt"] or "game().input.tiltX()" in java or "game().input.tiltY()" in java
+    return needs
 
 
 def check_against_app(model, app, project):
@@ -105,7 +122,7 @@ def bundle_only(project):
     files = {}
     if any(m.scripts or m.functions or m.records or m.state or m.tables for m in model.modules):
         files = scripts.translate_program(model.modules)
-    info = bundle.write(model, project, app)
+    info = bundle.write(model, project, app, needs=device_needs(model, files))
     info["game_jar"] = javac.compile_scripts(project, files)
     info["scripts"] = [c.name for c in model.scripts]
     return info

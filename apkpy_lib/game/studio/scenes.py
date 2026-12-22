@@ -7,11 +7,13 @@ import re
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from .code import ADD_FIELDS, CAMERA_FIELDS, CONDITION, OPERATORS, SCENE_FIELDS, condition_parts, condition_text, slug
+from .code import (ADD_FIELDS, CAMERA_FIELDS, CONDITION, OPERATORS, SCENE_FIELDS, api_names, condition_parts,
+                   condition_text, slug)
 from .fields import CODE_FONT, NUMBER, CallForm, line
+from .layout import LayoutView
 from .objects import EntityEditor
 from .source import Call, Sequence, literal
-from .ui import BAD, LINE, MUTED, PANEL, TEXT, Scrolling, px
+from .ui import ACCENT, BAD, LINE, MUTED, PANEL, TEXT, Scrolling, px
 
 WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -235,6 +237,8 @@ class ScenesScreen(tk.Frame):
         tk.Frame.__init__(self, parent)
         self.shell, self.code = shell, shell.code
         self.chosen = None
+        self.cards = {}                 # scene.add key -> its card in Settings
+        self.focused = None             # the one Layout opened ("Its settings"), drawn in the accent colour
         self.open_things = set()
         self.expanded = set()
         left = tk.Frame(self, padx=px(self, 10), pady=px(self, 10))
@@ -247,9 +251,46 @@ class ScenesScreen(tk.Frame):
         tk.Button(left, text="New scene...", command=self.new).pack(fill="x", pady=(px(self, 6), 0))
         tk.Button(left, text="Delete", command=self.delete).pack(fill="x", pady=(px(self, 4), 0))
         tk.Frame(self, bg=LINE, width=1).pack(side="left", fill="y")
-        self.detail = Scrolling(self)
-        self.detail.pack(side="left", fill="both", expand=True)
+        right = tk.Frame(self)
+        right.pack(side="left", fill="both", expand=True)
+        tabs = tk.Frame(right, padx=px(self, 8), pady=px(self, 6))
+        tabs.pack(fill="x")
+        self.tab = tk.StringVar(value="layout")
+        for value, text in (("layout", "Layout"), ("settings", "Settings")):
+            tk.Radiobutton(tabs, text=text, value=value, variable=self.tab, indicatoron=False, padx=px(self, 14),
+                           pady=px(self, 3), command=lambda: self.show_tab(self.tab.get())).pack(side="left")
+        tk.Frame(right, bg=LINE, height=1).pack(fill="x")
+        self.layout = LayoutView(right, self)
+        self.detail = Scrolling(right)
+        self.layout.pack(fill="both", expand=True)
         self.fill_list()
+
+    def show_tab(self, name):
+        """Layout (the picture, to place things) or Settings (every setting of the scene and its things)."""
+        self.tab.set(name)
+        if name == "layout":
+            self.detail.pack_forget()
+            self.layout.pack(fill="both", expand=True)
+            self.layout.later(10)
+        else:
+            self.layout.pack_forget()
+            self.detail.pack(fill="both", expand=True)
+
+    def open_settings(self, key):
+        """Settings, with the thing of this scene.add open and in sight."""
+        self.open_things.add(key)
+        self.focused = key
+        self.show_tab("settings")
+        self.show_chosen()
+        self.update_idletasks()
+        card = self.cards.get(key)
+        inner = self.detail.inner
+        if card is not None and inner.winfo_height() > 1:
+            y = card.winfo_rooty() - inner.winfo_rooty() - px(self, 10)
+            self.detail.canvas.yview_moveto(max(0, y) / float(inner.winfo_height()))
+
+    def stop(self):
+        self.layout.close()
 
     def touched(self, section):
         self.code.touch(section or self.section)
@@ -293,6 +334,10 @@ class ScenesScreen(tk.Frame):
         self.fill_list()
 
     def show_chosen(self):
+        if self.chosen != getattr(self, "shown", None):
+            # another one: its page from the top, not where the last one was scrolled to
+            self.shown = self.chosen
+            self.detail.to_top()
         inner = self.detail.inner
         for child in inner.winfo_children():
             child.destroy()
@@ -300,6 +345,7 @@ class ScenesScreen(tk.Frame):
         body.pack(fill="both", expand=True)
         main = self.main
         piece = main.first("scene", self.chosen) if main is not None and self.chosen else None
+        self.layout.show_scene(piece)
         if piece is None:
             tk.Label(body, text="No scenes yet: make one with New scene.", fg=MUTED).pack(anchor="w")
             return
@@ -313,6 +359,7 @@ class ScenesScreen(tk.Frame):
         self.heading(body, "Rules", "When something becomes true, these actions run: win, lose, go to another scene...")
         RulesEditor(body, self, main, piece.call.path).pack(anchor="w", fill="x")
         self.heading(body, "In the scene", "Objects, texts on the screen and levels, in the order they are added.")
+        self.cards = {}
         for n, add in enumerate(main.find("add", piece.name)):
             self.thing(body, add)
         self.add_menu(body, piece)
@@ -324,14 +371,19 @@ class ScenesScreen(tk.Frame):
 
     def thing(self, body, add):
         main = self.main
-        card = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground=LINE, padx=px(self, 10), pady=px(self, 6))
+        focused = add.key == self.focused
+        card = tk.Frame(body, bg=PANEL, highlightthickness=2 if focused else 1,
+                        highlightbackground=ACCENT if focused else LINE, padx=px(self, 10), pady=px(self, 6))
         card.pack(fill="x", pady=(px(self, 6), 0))
+        self.cards[add.key] = card
         head = tk.Frame(card, bg=PANEL)
         head.pack(fill="x")
         first = add.call.get(0)
-        if add.entity is not None:
-            name = add.entity.get(0)
-            kinds = ", ".join(v.func for v in add.entity.args[1:] if isinstance(v, Call))
+        # an Entity(...) written in the add is edited here; a prefab's call (hedge(20, 40)) is one of the objects
+        inline = add.entity if add.entity is not None and add.entity.func == "Entity" else None
+        if inline is not None:
+            name = inline.get(0)
+            kinds = ", ".join(v.func for v in inline.args[1:] if isinstance(v, Call))
             tk.Label(head, text=name.value if name is not None and name.kind == "literal" else "Entity", font=("", 11, "bold"), bg=PANEL).pack(side="left")
             tk.Label(head, text=kinds, fg=MUTED, bg=PANEL).pack(side="left", padx=px(self, 8))
         elif isinstance(first, Call):
@@ -342,7 +394,7 @@ class ScenesScreen(tk.Frame):
         remove = tk.Label(head, text="remove", fg=MUTED, bg=PANEL, cursor="hand2")
         remove.pack(side="right")
         remove.bind("<Button-1>", lambda e: self.remove_thing(add))
-        if add.entity is not None:
+        if inline is not None:
             opened = add.key in self.open_things
             toggle = tk.Label(head, text="close" if opened else "change", fg=MUTED, bg=PANEL, cursor="hand2")
             toggle.pack(side="right", padx=px(self, 10))
@@ -351,8 +403,8 @@ class ScenesScreen(tk.Frame):
             CallForm(card, self, main, add.call.path, {"entity": {"type": "entity", "doc": "the object, and what this one changes"}},
                      ["entity"], section="scenes").pack(anchor="w", fill="x")
         CallForm(card, self, main, add.call.path, ADD_FIELDS, ["entity"], section="scenes").pack(anchor="w", fill="x")
-        if add.entity is not None and add.key in self.open_things:
-            EntityEditor(card, self, main, add.entity.path, section="scenes").pack(fill="x", pady=(px(self, 6), 0))
+        if inline is not None and add.key in self.open_things:
+            EntityEditor(card, self, main, inline.path, section="scenes").pack(fill="x", pady=(px(self, 6), 0))
 
     def toggle(self, key):
         self.open_things ^= {key}
@@ -423,7 +475,7 @@ class ScenesScreen(tk.Frame):
         if word in main.scene_names.values():
             messagebox.showinfo("That name is taken", "There is already a scene called %s." % word, parent=self)
             return
-        taken = {p.name for p in main.pieces if p.name}
+        taken = {p.name for p in main.pieces if p.name} | api_names()
         var = word if word not in taken else word + "_scene"
         game = main.first("game").name
         start = "" if self.code.scenes() else ", start=True"

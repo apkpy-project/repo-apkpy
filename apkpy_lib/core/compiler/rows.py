@@ -1,4 +1,5 @@
 """virtual_collection(row=...): a row drawn with the app's own components."""
+from ...screen_motion_rules import transition_name
 import os
 import re
 
@@ -146,6 +147,8 @@ def _row_bindings(comp):
             bindings.append((view, 'src', str(part['src'])))
         if '{' in str(part.get('describe') or ''):
             bindings.append((view, 'describe', str(part['describe'])))
+        if part.get('hero'):
+            bindings.append((view, 'hero', transition_name(part['hero'])))
         visible = part.get('visible')
         if isinstance(visible, str) and '{' in visible:
             # An avatar's id is on the picture; its frame is what takes space.

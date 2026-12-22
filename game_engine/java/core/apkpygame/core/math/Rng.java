@@ -12,6 +12,11 @@ public final class Rng {
         state = seed;
     }
 
+    /** Starts the sequence again from a seed (a suspended game brought back with the seed it had). */
+    public void reseed(long seed) {
+        state = seed;
+    }
+
     public long nextLong() {
         long z = (state += 0x9E3779B97F4A7C15L);
         z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;

@@ -46,7 +46,8 @@ def _read_exactly(f, n):
 
 class EmbeddedGame:
     """One run of the engine, drawn in ``root``. ``ended(json)`` is called on Tk's
-    thread with each answer (protocol v1): a suspended run waits for resume()."""
+    thread with each answer (protocol v1): a suspended run waits for resume().
+    After send("watch on"), ``on_watch(dict)`` gets what is going on (the Studio's Play page)."""
 
     def __init__(self, root, command, bundle, ended):
         self.root, self.ended = root, ended
@@ -57,6 +58,8 @@ class EmbeddedGame:
         self.label = tk.Label(root, bd=0, highlightthickness=0, bg="black", takefocus=1, cursor="hand2")
         self.inbox = queue.Queue()
         self.frame = None                           # only the newest frame is kept
+        self.watched = None                         # and only the newest "what is going on"
+        self.on_watch = None
         self.frame_lock = threading.Lock()
         self.photo = None
         self.shown = 0
@@ -176,6 +179,11 @@ class EmbeddedGame:
                 elif kind == b"R":
                     (n,) = struct.unpack(">i", _read_exactly(f, 4))
                     self.inbox.put(_read_exactly(f, n).decode("utf-8"))
+                elif kind == b"V":
+                    (n,) = struct.unpack(">i", _read_exactly(f, 4))
+                    text = _read_exactly(f, n).decode("utf-8")
+                    with self.frame_lock:
+                        self.watched = text
         except EOFError:
             pass
         self.inbox.put(None)                            # the engine ended
@@ -185,6 +193,14 @@ class EmbeddedGame:
             return
         with self.frame_lock:
             frame, self.frame = self.frame, None
+            watched, self.watched = self.watched, None
+        if watched is not None and self.on_watch is not None:
+            try:
+                state = json.loads(watched)
+            except ValueError:
+                state = None
+            if isinstance(state, dict):
+                self.on_watch(state)
         if frame is not None:
             w, h, data = frame
             img = Image.frombuffer("RGB", (w, h), data, "raw", "BGR", 0, 1)

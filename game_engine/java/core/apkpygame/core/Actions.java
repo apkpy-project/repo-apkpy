@@ -200,6 +200,60 @@ public final class Actions {
         };
     }
 
+    /** Takes points from a Health (see Health: not while it is invulnerable from the last hit). */
+    public static Action damage(final String target, final double amount) {
+        return new Action() {
+            @Override public void run(Context c) {
+                Entity e = c.target(target);
+                apkpygame.core.components.Health h = e == null ? null : e.get(apkpygame.core.components.Health.class);
+                if (h != null) h.damage(amount, e == c.self ? c.other : c.self);
+            }
+        };
+    }
+
+    /** Gives points back to a Health, up to its max. */
+    public static Action heal(final String target, final double amount) {
+        return new Action() {
+            @Override public void run(Context c) {
+                Entity e = c.target(target);
+                apkpygame.core.components.Health h = e == null ? null : e.get(apkpygame.core.components.Health.class);
+                if (h != null) h.heal(amount);
+            }
+        };
+    }
+
+    /** From now on, respawn() brings the target back here (where self is). */
+    public static Action checkpoint(final String target) {
+        return new Action() {
+            @Override public void run(Context c) {
+                Entity e = c.target(target), here = e == c.self ? c.other : c.self;
+                if (e == null || here == null) return;
+                Entity parent = e.parent();                // respawn sets the local position
+                e.spawnX = here.worldX() - (parent == null ? 0 : parent.worldX());
+                e.spawnY = here.worldY() - (parent == null ? 0 : parent.worldY());
+            }
+        };
+    }
+
+    /** Keeps the best: the store's number becomes the variable's value only if that is bigger (a high score). */
+    public static Action storeMax(final String key, final String var) {
+        return new Action() {
+            @Override public void run(Context c) {
+                String old = c.game.store().get(key);
+                double now = c.game.var(var);
+                boolean empty = old == null || old.isEmpty();
+                double best;
+                try {
+                    best = empty ? 0 : Double.parseDouble(old);
+                } catch (NumberFormatException e) {
+                    empty = true;
+                    best = 0;
+                }
+                if (empty || now > best) c.game.store().set(key, Game.number(now));
+            }
+        };
+    }
+
     /** Back to where it entered the scene, stopped. */
     public static Action respawn(final String target) {
         return new Action() {
@@ -210,6 +264,44 @@ public final class Actions {
                 e.transform.snap();
                 Body b = e.get(Body.class);
                 if (b != null) b.vx = b.vy = 0;
+            }
+        };
+    }
+
+    // ── effects ──────────────────────────────────────────────────────────
+
+    /** The world shakes (see Game.shake). */
+    public static Action shake(final double strength, final double seconds) {
+        return new Action() {
+            @Override public void run(Context c) {
+                c.game.shake(strength, seconds);
+            }
+        };
+    }
+
+    /** The screen flashes a colour (see Game.flash). */
+    public static Action flash(final String color, final double seconds) {
+        return new Action() {
+            @Override public void run(Context c) {
+                c.game.flash(color, seconds);
+            }
+        };
+    }
+
+    /** Time slows down for a while (see Game.slowMotion). */
+    public static Action slowMotion(final double factor, final double seconds) {
+        return new Action() {
+            @Override public void run(Context c) {
+                c.game.slowMotion(factor, seconds);
+            }
+        };
+    }
+
+    /** The phone vibrates. */
+    public static Action vibrate(final double milliseconds) {
+        return new Action() {
+            @Override public void run(Context c) {
+                c.game.vibrate(milliseconds);
             }
         };
     }
@@ -256,7 +348,15 @@ public final class Actions {
             return impulse(Json.str(a, "target", "self"), v[0], v[1], Json.bool(a, "keep_x", false));
         }
         if (kind.equals("respawn")) return respawn(Json.str(a, "target", "self"));
+        if (kind.equals("damage")) return damage(Json.str(a, "target", "other"), Json.num(a, "amount", 1));
+        if (kind.equals("heal")) return heal(Json.str(a, "target", "other"), Json.num(a, "amount", 1));
+        if (kind.equals("checkpoint")) return checkpoint(Json.str(a, "target", "other"));
+        if (kind.equals("store_max")) return storeMax(Json.str(a, "key", ""), Json.str(a, "var", ""));
         if (kind.equals("deflect")) return deflect(Json.str(a, "target", "self"), Json.num(a, "angle", 60));
+        if (kind.equals("shake")) return shake(Json.num(a, "strength", 4), Json.num(a, "seconds", 0.3));
+        if (kind.equals("flash")) return flash(Json.str(a, "color", "#ffffff"), Json.num(a, "seconds", 0.2));
+        if (kind.equals("slow_motion")) return slowMotion(Json.num(a, "factor", 0.3), Json.num(a, "seconds", 1));
+        if (kind.equals("vibrate")) return vibrate(Json.num(a, "ms", 40));
         if (kind.equals("if")) {
             Map<String, Object> cond = Json.obj(a, "condition");
             if (cond == null) return null;

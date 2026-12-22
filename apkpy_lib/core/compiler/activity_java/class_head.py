@@ -1,5 +1,6 @@
 """The top of the Java file: imports, the class line, its fields, and the methods every screen has."""
 from ...features import push as push_feature
+from .... import motion
 from ...features import sheet as sheet_feature
 from ...features import gestures as gestures_feature
 from ...features import maps as maps_feature
@@ -19,7 +20,9 @@ from ...features import row_adapter as row_adapter_feature
 from ....theme import LIGHT_SURFACE_LUMINANCE as _theme_light_surface
 from ....theme import component_style
 from ..state import _NUMERIC_CONST_TEXT
-from ..style import _get_style_bg, _get_style_border_color, _get_style_fg, _resolve_color
+from ..style import (
+    _color_java, _get_style_bg, _get_style_border_color, _get_style_fg, _resolve_color,
+)
 from ..expressions import _java_string_field, _module_struct_fields
 from ..prescan import _singleton_fields
 from ..manifest import _permission_symbol
@@ -119,12 +122,6 @@ class ClassHead:
             self.imports.append("import android.net.Uri;")
             self.imports.append("import androidx.core.content.FileProvider;")
 
-        # Verificar se algum componente tem animação para importar classes
-        has_animation = any(self.styles.get(c.get('id'), {}).get('animation-name') for c in self.all_comps_flat if c.get('id'))
-        if has_animation:
-            self.imports.append("import android.view.animation.Animation;")
-            self.imports.append("import android.view.animation.AnimationUtils;")
-
     def _write_fields(self):
         """package, imports, the class line and its fields."""
         lines = self.lines
@@ -134,7 +131,16 @@ class ClassHead:
         lines.append("")
         lines.extend(sorted(set(self.imports)))
         lines.append("")
-        lines.append(f"public class {self.class_name} extends AppCompatActivity {{")
+        if self.tab_mode:
+            # A tab of the bottom bar: a page of ApkpyTabsActivity, which
+            # answers what this code asks its Activity for (features/tabs.py).
+            lines.append(f"public class {self.class_name} extends ApkpyTab {{")
+            lines.append("")
+            lines.append(f"    public {self.class_name}(ApkpyTabsActivity host) {{")
+            lines.append("        super(host);")
+            lines.append("    }")
+        else:
+            lines.append(f"public class {self.class_name} extends AppCompatActivity {{")
         lines.append("")
         if self.has_remote_image:
             lines.append("    private static final java.util.concurrent.ExecutorService _apkpyImageExecutor =")
@@ -178,7 +184,7 @@ class ClassHead:
         if self.all_data_observers:
             lines.append("")
 
-        if self.bottom_nav_info:
+        if self.bottom_nav_info and not self.tab_mode:
             lines.append("    private boolean _navReady = false;")
             lines.append("")
 
@@ -666,10 +672,10 @@ class ClassHead:
                 lines.append(f"        LinearLayout container = findViewById(R.id.{_ljv}_container);")
                 lines.append(f"        container.removeAllViews();")
                 lines.append(f"        float den = getResources().getDisplayMetrics().density;")
-                lines.append(f'        int textColor = android.graphics.Color.parseColor("{_fg}");')
-                lines.append(f'        int subtitleColor = android.graphics.Color.parseColor("{_sub}");')
-                lines.append(f'        int bgColor = android.graphics.Color.parseColor("{_bg}");')
-                lines.append(f'        int dividerColor = android.graphics.Color.parseColor("{_div}");')
+                lines.append(f'        int textColor = {_color_java(_fg)};')
+                lines.append(f'        int subtitleColor = {_color_java(_sub)};')
+                lines.append(f'        int bgColor = {_color_java(_bg)};')
+                lines.append(f'        int dividerColor = {_color_java(_div)};')
                 lines.append(f"        for (int i = 0; i < {_ljv}_items.size(); i++) {{")
                 lines.append(f"            final String item = {_ljv}_items.get(i);")
                 if _is_rich:
@@ -688,7 +694,7 @@ class ClassHead:
                     lines.append(f"            titleView.setText(title);")
                     lines.append(f"            titleView.setTextColor(textColor);")
                     lines.append(f"            titleView.setTextSize(15);")
-                    lines.append(f"            titleView.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);")
+                    lines.append(f"            titleView.setTypeface(titleView.getTypeface(), android.graphics.Typeface.BOLD);")
                     lines.append(f"            row.addView(titleView);")
                     lines.append(f"            if (!subtitle.isEmpty()) {{")
                     lines.append(f"                android.widget.TextView subtitleView = new android.widget.TextView(this);")
@@ -808,12 +814,14 @@ class ClassHead:
 
         if self.has_skeleton:
             lines.append("    private void _apkpyStartSkeleton(View target) {")
-            lines.append("        if (target == null || target.getAnimation() != null) return;")
-            lines.append("        AlphaAnimation pulse = new AlphaAnimation(0.48f, 1.0f);")
-            lines.append("        pulse.setDuration(780L);")
-            lines.append("        pulse.setRepeatMode(Animation.REVERSE);")
-            lines.append("        pulse.setRepeatCount(Animation.INFINITE);")
-            lines.append("        target.startAnimation(pulse);")
+            # Theme(motion="none"): the placeholder stands still.
+            if not motion.is_disabled(self.styles.get('__theme__', {}).get('motion')):
+                lines.append("        if (target == null || target.getAnimation() != null) return;")
+                lines.append("        AlphaAnimation pulse = new AlphaAnimation(0.48f, 1.0f);")
+                lines.append("        pulse.setDuration(780L);")
+                lines.append("        pulse.setRepeatMode(Animation.REVERSE);")
+                lines.append("        pulse.setRepeatCount(Animation.INFINITE);")
+                lines.append("        target.startAnimation(pulse);")
             lines.append("    }")
             lines.append("")
 
@@ -821,7 +829,7 @@ class ClassHead:
             self._emit_virtual_collection_adapter()
             if any(c.get('row') for c in self.all_comps_flat
                    if c['comp_type'] == 'virtual_collection'):
-                row_adapter_feature.emit(lines)
+                row_adapter_feature.emit(lines, heroes=self.uses_heroes)
             if self.has_feed_mutations or self._scroll_lookup_pyvars:
                 feeds_feature.emit_lookup_helpers(lines)
             if self.has_feed_mutations:
@@ -865,7 +873,7 @@ class ClassHead:
                 "        try {",
                 "            org.json.JSONObject _patch = new org.json.JSONObject();",
                 "            _patch.put(field, text);",
-                "            items.set(index, _apkpyVcMergeJson(items.get(index), _patch.toString()));",
+                "            items.set(index, _apkpyVcMergeJson(items.get(index), ApkpyValues.json(_patch)));",
                 "            if (adapter != null) adapter.notifyItemChanged(index);",
                 "        } catch (Exception ignored) { }",
                 "    }",

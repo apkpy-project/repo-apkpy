@@ -1,0 +1,1 @@
+5:right:down,5:f:down,30:enter:down,32:enter:up,42:enter:down,44:enter:up,54:enter:down,56:enter:up,66:enter:down,68:enter:up,78:enter:down,80:enter:up,90:enter:down,92:enter:up,174:jump:down,188:jump:up,302:jump:down,316:jump:up

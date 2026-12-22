@@ -62,6 +62,18 @@ def _digest(value):
     return hashlib.sha1(value).hexdigest()
 
 
+def _unreadable_xml(files):
+    """The first generated XML file a parser refuses ("" when all read), as AAPT would refuse it."""
+    import xml.etree.ElementTree as ET
+    for name, value in sorted(files.items()):
+        if name.endswith(".xml") and isinstance(value, str):
+            try:
+                ET.fromstring(value)
+            except ET.ParseError as error:
+                return "%s: %s" % (name, error)
+    return ""
+
+
 def snapshot(out_path, engine=None, dump=None):
     if os.environ.get("PYTHONHASHSEED") != "0":
         env = dict(os.environ, PYTHONHASHSEED="0", PYTHONIOENCODING="utf-8")
@@ -73,10 +85,13 @@ def snapshot(out_path, engine=None, dump=None):
     print("engine:", os.path.dirname(apkpy_lib.__file__))
 
     ids = {}
+    alive = []      # every object asked for its id, kept until the app is done: a freed address is
+                    # given to another object, and which one depends on what else the run allocated
 
     def stable_id(obj):
         key = builtins.id(obj)
         if key not in ids:
+            alive.append(obj)
             ids[key] = (len(ids) + 1) * 7919
         return ids[key]
 
@@ -87,6 +102,7 @@ def snapshot(out_path, engine=None, dump=None):
     result = {}
     for path in _apps():
         ids.clear()
+        del alive[:]
         cwd = os.getcwd()
         try:
             os.chdir(os.path.dirname(path))
@@ -99,6 +115,12 @@ def snapshot(out_path, engine=None, dump=None):
             else:
                 result[path] = {"status": "ok", "files": {
                     k: _digest(v) for k, v in sorted(files.items())}}
+                # A file AAPT cannot read stops Gradle, though the translation
+                # "worked" (13-11-2026: a Button with paddingTop twice).
+                broken = _unreadable_xml(files)
+                if broken:
+                    result[path]["status"] = "bad-xml"
+                    result[path]["msg"] = broken[:300]
                 if dump:
                     folder = os.path.join(dump, os.path.relpath(path, ROOT).replace(os.sep, "__"))
                     for key, value in files.items():

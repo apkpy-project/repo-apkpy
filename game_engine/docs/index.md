@@ -129,6 +129,110 @@ main.add(Entity("score", Text("Score {score}   Missed {missed}/5", size=20, alig
 - `store_add("coins", 1)` adds to a value the app can read: the template's start and results screens show `game_get("coins")`. That is how the game and the ApkPy screens share data.
 - `on_back=open_app("pause_menu")` makes Back open the app's `Screen(id="pause_menu")`; its Continue button calls `game_resume()`.
 
+### Lives, shots and characters
+
+Four components do what most games need, with no code:
+
+```python
+@prefab
+def hero():
+    return Entity("hero",
+                  Sprite(hero_img),
+                  Collider(size=(12, 14)),
+                  Body(gravity=900),
+                  PlatformerController(speed=110, jump=300),
+                  Health(3, var="lives", on_hurt=[respawn()], on_death=[exit_game({"result": "lose"})]),
+                  Shooter(bullet(), key="f", direction=(1, 0), face=True, every=0.25, speed=260),
+                  tags=["player"])
+
+
+@prefab
+def bat():
+    return Entity("bat",
+                  Sprite(bat_img),
+                  Collider(size=(12, 14)),
+                  Body(gravity=0, collide=False),
+                  Follow(tag="player", speed=55, range=110),
+                  Health(2),
+                  OnCollide("player", damage()),
+                  tags=["enemy"])
+
+
+main.add(Entity("lives", Icons("lives", heart_sheet, frame=0, empty=heart_sheet, empty_frame=1)), at=(8, 12), ui=True)
+main.add(Entity("hello", Talk(["Welcome!", "Tap to go on."], start="scene", who="")), ui=True)
+```
+
+- `Health(3)` gives an object points to lose. `damage()` and `heal()`, as actions, take them away and give them
+  back: `OnCollide("player", damage())` hurts what it touches. After a hit it blinks and nothing hurts it for
+  `invulnerable` seconds (0.5). `on_hurt=[...]` runs on each hit and `on_death=[...]` at 0; with no `on_death` the
+  object is destroyed. `var="lives"` keeps its points in a variable, for a text or for `Icons`.
+- `Shooter(bullet())` fires copies of a prefab: every `every` seconds, or while `key` is held (a `TouchButton` with
+  the same key fires it on the phone), or only at what is within `range` when `aim="player"`. With `face=True` it fires
+  the way the sprite looks. A bullet with no `Body` gets a `Mover`.
+- `Talk(["line", "line"])` shows lines in a box at the bottom, letter by letter, and the world waits. A tap shows the
+  whole line, then the next; so do Space, Enter and the jump button, where the thumb already is. It starts on a tap
+  near it (`start="tap"`), when the player comes close (`"near"`), or as the scene starts (`"scene"`); `on_end=[...]`
+  runs when it closes.
+- `Icons("lives", heart)` draws one picture per point of a variable, and `empty=` the ones that are lost.
+- `checkpoint()` in `OnCollide("player", checkpoint())` makes `respawn()` bring the player back there.
+  `store_max("best", "coins")` keeps the best score the app has seen.
+- `OnCollide("player", damage(), again=0.6)` repeats while they keep touching: spikes, lava, fire.
+  `Follow(..., range=110)` follows only what is that close: an enemy that wakes up.
+- `Game(seed=0)` makes each game different (waves, `random`). Any other seed makes the same game each time; the
+  default is 1.
+- `Game(debug=True)` draws what the physics sees over the game: the colliders (yellow if solid, cyan if a trigger,
+  green the others) and the solid tiles, a block of ground as one box. A line in the bottom left corner gives the
+  frames per second, the things in the scene and the step. Leave it off in the build you share.
+
+In the Studio, these are ready behaviours: see section 15.
+
+### Effects and controls
+
+A hit should feel like one, and a phone has more than buttons:
+
+```python
+game = Game("Marble Garden", size=(360, 640), scale="expand")
+
+@prefab
+def marble():
+    return Entity("marble",
+                  Sprite(marble_img),
+                  Collider(shape="circle", radius=7),
+                  Body(),
+                  TopDownController(speed=150, input="tilt"),
+                  Health(3, var="lives", on_hurt=[shake(4), flash("#80e04040", 0.3), vibrate(60)]),
+                  tags=["marble"])
+
+
+garden.add(Entity("grass", Parallax(grass, factor=1, repeat="both")))
+garden.add(Entity("hills", Parallax(hills, factor=0.4)))
+garden.add(Entity("stick", Joystick(radius=44)), at=(70, 560), ui=True, anchor="bottom-left")
+title.add(Entity("start", Text("Swipe up"), OnSwipe("up", goto_scene("garden", fade=0.4))), at=(180, 470), ui=True)
+```
+
+- `shake(strength, seconds)` shakes the world (the interface stays still), less and less. `flash(color, seconds)`
+  covers the screen in a colour that fades out; `"#80e04040"` is half as strong (alpha first). `slow_motion(0.3, 1)`
+  runs physics, timers, animations and the scripts' `dt` at 0.3 for one second of real time; the finger keeps the
+  real time. A new scene ends all three.
+- `vibrate(ms)` buzzes the phone (a PC does nothing). The app asks for the `VIBRATE` permission only when the game
+  uses it; it is granted at install, with no question to the player.
+- `Parallax(image, factor=0.5)` is a background that moves at half the camera's pace: `0` stays on the screen (a
+  sky), `1` moves with the world (a floor that repeats), more than 1 passes in front. It repeats along `x` to cover
+  the screen (`repeat="y"`, `"both"` or `"none"`), behind the world (`layer=-100`). 2D scenes only.
+- `Joystick(radius=44)` on an interface entity is a stick for the thumb. The controllers read it as the arrows, with
+  every speed in between: `TopDownController`, the run of `PlatformerController`, `input.axis_x()` in a script.
+- `TopDownController(input="tilt")` rolls with the phone: tilt it right, it goes right. Where the phone was held when
+  the game began counts as level. On a PC the arrows stand in, and a `Joystick` works too. `input="keys"` ignores the
+  finger. Scripts read it with `input.tilt_x()` and `input.tilt_y()`, from -1 to 1.
+- `OnSwipe("up", ...)` runs actions when a finger swipes across the screen: `"left"`, `"right"`, `"up"`, `"down"` or
+  `"any"`, once per touch, `distance=30` units within `time=0.5` seconds. A finger that went down on a button is not
+  a swipe.
+- `Game(scale="expand")` fills a long phone with more of the world instead of bands. Give the buttons the corner they
+  keep to: `scene.add(fire_button(), at=(244, 152), ui=True, anchor="bottom-right")`.
+
+Scripts have the same: `game.shake(4, 0.3)`, `game.flash("#ffffff", 0.2)`, `game.slow_motion(0.5, 1)`,
+`game.vibrate(40)`. `examples/games/marble` is a whole game made with them.
+
 ## 7. Your own logic: a Script
 
 Something no component does (here: sway while rising, faster as the score grows, and count the balloons that get away) goes in a `Script`:
@@ -575,14 +679,39 @@ apkpy game studio
 
 In a folder with no project, the same command opens on **A new game**: choose the kind from its picture (the kinds of section 14), give it a name, and the Studio opens on it. **New game...**, at the bottom of the side bar, makes another one beside the game you are in.
 
-- **Play**: the game inside the window, the same engine as on the phone, from its first scene or any other.
+- **Play**: the game inside the window, the same engine as on the phone, from its first scene or any other. To test
+  it: Pause, Step (one fixed step), half, a quarter or twice the speed, Show colliders (the bodies and the solid
+  tiles), and the variables as they change (double-click one to change it while the game runs). With Start again
+  when saved, a file of the game saved here or in another editor builds it and starts it again.
 - **My game**: the name under the icon, the app id, the version and the icon; then `Game(...)`: the size, orientation,
   scaling, background, and the variables.
 - **Objects**: each `@prefab`. Its components are cards with their settings (the ones in use first, "All settings" for
   the rest); add one from a menu, or one of your `Script` classes, whose typed fields become settings. An `Animator`
   shows each animation playing, from the frames of the sheet.
-- **Scenes**: each `game.scene(...)`: its settings, its camera, its rules (`when(...)` with their actions), and what is
-  added to it: objects, texts on the screen, shapes, a level.
+  **Add a ready behaviour...** adds a whole behaviour in one click: runs and jumps, walks seen from above, walks back
+  and forth, chases you, shoots at you, shoots with a button, a coin, a life, spikes, a key, a door that needs it, a
+  checkpoint, the end of the level, a character that talks, hearts for the lives. Only what the object lacks is
+  added, and the page says what was written. **New ready object...** makes a new object from one, with a picture and
+  sounds to start from, and puts it in the first scene. What a behaviour needs comes with it: the bullet it fires,
+  the button on the screen, the variables it counts. Ctrl+Z takes it all back in one go.
+- **Scenes**: each `game.scene(...)`, in two tabs.
+  **Layout** is the scene as the phone shows it when it opens, drawn by the engine itself.
+  - Drag a thing to move it: its `scene.add(..., at=(x, y))` is written, and Ctrl+Z puts it back. While dragging,
+    pink lines show where it lines up with the edges and middles of the others and of the screen. The arrow keys move
+    it one unit at a time, or one square of the grid with Shift.
+  - Drag an object from the list on the right onto the picture to add it, in the world or on the screen. On the
+    screen, it keeps to the corner it is nearest to (`anchor=`).
+  - **Screen** shows a phone's shape: tall (20:9), 16:9, a tablet, or the game's own size. With `scale="expand"`, a
+    longer phone shows more, and the bar under the picture says how many units it shows.
+  - **World** shows the world without the interface, to place what the camera does not show at first. The mouse
+    wheel zooms, the right button pans, and the dashed box is what the phone shows first.
+  - A thing whose `at=` is worked out in the code (`(WIDTH // 2, 10)`) stays as it is, and so do a level's objects:
+    move those in Levels. In a 2.5D scene, only the things on the screen move here.
+  - The picture is the scene before its first step: your `Script` code does not run in it, and a `Spawner` has made
+    nothing yet (it shows as a dashed square where it is).
+
+  **Settings** has the scene's settings, its camera, its rules (`when(...)` with their actions), and every setting of
+  each thing added to it.
 - **Levels**: the `.tmj` maps, the files Tiled makes. Paint tiles on a layer, mark a layer solid, place objects (each
   shows as its picture), make a new level with a starter set of tiles, change its size.
 - **Sounds**: listen to the game's sounds, bring one in, or make one: a jump, a coin, a laser, an explosion... or a
@@ -612,4 +741,4 @@ A project can add sections of its own: `tools/studio_kit.py` defines `Studio`, a
 - **Physics**: `Collider`, `Body` (gravity, bounce), `OnCollide("tag", ...)`, `PlatformerController`, `TopDownController`, `Patrol`, `Follow`.
 - **Levels**: `Tilemap(assets.tilemap("levels/one.tmj"))` reads maps made in [Tiled](https://www.mapeditor.org/).
 - **Text in two languages**: `Text(t("key"))` uses the `translations({...})` of `writehere.py`.
-- **Examples** in `examples/games/` of ApkPy's repository: `sunbeam` (a puzzle, scripts), `ships` and `platformer` (components only), `scripted` (the ships game with scripts), `menus` (the app around a game), `sketch` (a `Canvas` to paint on).
+- **Examples** in `examples/games/` of ApkPy's repository: `sunbeam` (a puzzle, scripts), `ships` and `platformer` (components only), `cave` (hearts, shots, bats, a key for the door, a friend who talks), `marble` (tilt the phone, a stick, shakes and a swipe), `scripted` (the ships game with scripts), `menus` (the app around a game), `sketch` (a `Canvas` to paint on).

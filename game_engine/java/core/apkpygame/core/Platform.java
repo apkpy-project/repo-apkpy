@@ -31,6 +31,10 @@ public interface Platform {
         return 0;
     }
 
+    /** The phone vibrates (the game's vibrate action); a platform with no vibrator does nothing. */
+    default void vibrate(int milliseconds) {
+    }
+
     /**
      * Sounds (short, several at once) and one music track. Paths are bundle
      * paths; a platform may read another encoding of the same file (the

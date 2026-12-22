@@ -749,7 +749,7 @@ public final class ApkpyTreeView extends RecyclerView {
             labels.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = new TextView(getContext());
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            title.setTypeface(title.getTypeface(), Typeface.BOLD);
             TextView subtitle = new TextView(getContext());
             subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             labels.addView(title, new LinearLayout.LayoutParams(

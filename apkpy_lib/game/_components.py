@@ -4,7 +4,7 @@ Stubs for the IDE. The build never runs them: game files are read, not executed.
 """
 from typing import Any, Tuple, Union
 
-__all__ = ['Sprite', 'Canvas', 'Shape', 'Text', 'Panel', 'Button', 'Bar', 'ScrollList', 'Tabs', 'Toggle', 'Slider', 'Keyboard', 'Spin', 'Mover', 'OnTap', 'Collider', 'Body', 'OnCollide', 'PlatformerController', 'TopDownController', 'Follow', 'Patrol', 'Spawner', 'Lifetime', 'Timer', 'Tween', 'Animator', 'Emitter', 'Tilemap', 'Billboard', 'Block', 'Plane', 'GridController', 'TouchButton', 'sound', 'destroy', 'var_add', 'var_set', 'spawn', 'goto_scene', 'impulse', 'respawn', 'deflect', 'exit_game', 'open_app', 'store_add', 'store_set', 'only_if']
+__all__ = ['Sprite', 'Canvas', 'Shape', 'Text', 'Panel', 'Button', 'Bar', 'ScrollList', 'Tabs', 'Toggle', 'Slider', 'Keyboard', 'Spin', 'Mover', 'OnTap', 'Collider', 'Body', 'OnCollide', 'PlatformerController', 'TopDownController', 'Follow', 'Patrol', 'Spawner', 'Lifetime', 'Timer', 'Tween', 'Animator', 'Emitter', 'Tilemap', 'Billboard', 'Block', 'Plane', 'GridController', 'Health', 'Shooter', 'Talk', 'Icons', 'TouchButton', 'Joystick', 'OnSwipe', 'Parallax', 'sound', 'destroy', 'var_add', 'var_set', 'spawn', 'goto_scene', 'impulse', 'respawn', 'damage', 'heal', 'checkpoint', 'deflect', 'shake', 'flash', 'slow_motion', 'vibrate', 'exit_game', 'open_app', 'store_add', 'store_max', 'store_set', 'only_if']
 
 
 class Sprite:
@@ -160,7 +160,7 @@ class ScrollList:
         layer: int
         order: int"""
 
-    def __init__(self, row: Any, *, count: int = 0, size: Union[float, Tuple[float, float]] = (200, 200), item_size: Union[float, Tuple[float, float]] = (200, 32), columns: int = 1, gap: float = 0, pivot: Union[float, Tuple[float, float]] = (0, 0), bar_color: str = '#ffffff80', layer: int = 0, order: int = 0):
+    def __init__(self, row: Any, *, count: int = 0, size: Union[float, Tuple[float, float]] = (200, 200), item_size: Union[float, Tuple[float, float]] = (200, 32), columns: int = 1, gap: float = 0, pivot: Union[float, Tuple[float, float]] = (0, 0), bar_color: str = '#80ffffff', layer: int = 0, order: int = 0):
         pass
 
 
@@ -311,9 +311,10 @@ class OnCollide:
     """Runs actions when this entity starts touching another with the tag, from a side (top = the other came from above).
         tag: string
         actions: actions
-        side: enum (any, top, bottom, sides)"""
+        side: enum (any, top, bottom, sides)
+        again: number seconds: while they keep touching, the actions run again this often (lava, a fire); 0: once"""
 
-    def __init__(self, tag: str = '', *actions: Any, side: str = 'any'):
+    def __init__(self, tag: str = '', *actions: Any, side: str = 'any', again: float = 0):
         pass
 
 
@@ -329,25 +330,27 @@ class PlatformerController:
 
 
 class TopDownController:
-    """Moves towards the finger while it is down, else with the arrow keys; axis x / y / both.
+    """Moves towards the finger while it is down, else with the arrow keys (or a Joystick); axis x / y / both. input="tilt": the phone tilted (the arrows on a PC).
         speed: number
         axis: enum (both, x, y)
+        input: enum (auto, keys, tilt) auto: finger, keys and joystick; keys: not the finger; tilt: tilting the phone (arrows on a PC)
         pointer: bool
         clamp: bool
         margin: number"""
 
-    def __init__(self, *, speed: float = 200, axis: str = 'both', pointer: bool = True, clamp: bool = True, margin: float = 16):
+    def __init__(self, *, speed: float = 200, axis: str = 'both', input: str = 'auto', pointer: bool = True, clamp: bool = True, margin: float = 16):
         pass
 
 
 class Follow:
-    """Moves towards the entity called target, or the nearest with tag.
+    """Moves towards the entity called target, or the nearest with tag; with range, only when it is that close.
         target: string
         tag: string
         speed: number
-        stop: number"""
+        stop: number
+        range: number follows only while it is this close (an enemy that wakes up); 0: always"""
 
-    def __init__(self, *, target: str = '', tag: str = '', speed: float = 80, stop: float = 4):
+    def __init__(self, *, target: str = '', tag: str = '', speed: float = 80, stop: float = 4, range: float = 0):
         pass
 
 
@@ -507,6 +510,79 @@ class GridController:
         pass
 
 
+class Health:
+    """Hit points: damage() takes them, heal() gives them back. After a hit it is safe for a moment and blinks. With var="lives" the points are that game variable (they go from level to level, the HUD shows {lives}). At 0: the on_death actions, or it is destroyed.
+        hp: number the points it starts with
+        max: number the most heal() gives; 0: hp
+        var: string a game variable that holds the points, such as lives
+        invulnerable: number seconds after a hit with no more damage
+        blink: bool blinks while it cannot be hurt
+        on_hurt: actions after a hit that leaves points (other: who hit)
+        on_death: actions at 0 points (other: who hit); none: it is destroyed"""
+
+    def __init__(self, hp: float = 3, *, max: float = 0, var: str = '', invulnerable: float = 0.5, blink: bool = True, on_hurt: Any = [], on_death: Any = []):
+        pass
+
+
+class Shooter:
+    """Fires copies of an entity (a bullet): every few seconds, the way of direction or at the nearest entity tagged aim; with key, only while that key or TouchButton is held. The bullet moves by its Body (no gravity) or a Mover.
+        bullet: entity what it fires: a prefab, such as bullet()
+        every: number seconds between shots
+        speed: number of the bullet, units per second
+        direction: pair (x, y): (0, -1) up, (1, 0) right
+        aim: string a tag: shoots at the nearest with it (instead of direction)
+        range: number with aim: only when it is this close; 0: any distance
+        key: string only while this key is held (space, or a TouchButton's); empty: by itself
+        face: bool the way the Sprite looks: flip_x turns the direction
+        turn: bool the bullet points the way it goes (draw it pointing right)
+        delay: number seconds before the first shot
+        offset: pair where the bullet appears, from the shooter
+        sound: sound played on each shot
+        volume: number"""
+
+    def __init__(self, bullet: Any, *, every: float = 0.5, speed: float = 200, direction: Union[float, Tuple[float, float]] = (0, -1), aim: str = '', range: float = 0, key: str = '', face: bool = False, turn: bool = False, delay: float = 0, offset: Union[float, Tuple[float, float]] = (0, 0), sound: Any = None, volume: float = 1):
+        pass
+
+
+class Talk:
+    """A character that talks: its lines, one after another, in a box at the bottom of the screen; a tap shows the next. start: tap (tap the character), near (the player comes close) or scene (when the scene starts). The world stops while it talks.
+        lines: strings what it says, one text per box; {vars} and [c=#ff0]colours[/c] work
+        start: enum (tap, near, scene)
+        who: string the tag of who it talks to (near, and how close a tap must be)
+        range: number how close who has to be
+        on_end: actions after the last line: give a key, open a door, go to a scene
+        again: bool talks again the next time; False: once
+        pause: bool the world stops while it talks
+        speed: number letters per second; 0: the whole line at once
+        size: number
+        color: color
+        box: color
+        line: color the box's border
+        layer: int"""
+
+    def __init__(self, lines: list, *, start: str = 'tap', who: str = 'player', range: float = 32, on_end: Any = [], again: bool = True, pause: bool = True, speed: float = 40, size: float = 10, color: str = '#ffffff', box: str = '#20242c', line: str = '#e8e8e8', layer: int = 50):
+        pass
+
+
+class Icons:
+    """One picture per unit of a game variable, in a row: hearts for lives, keys picked up, bullets left. With empty, what it no longer has shows that picture.
+        var: string the game variable it counts, such as lives
+        image: image
+        frame: frame with a sheet or an atlas: which frame
+        empty: image the picture of what it no longer has (an empty heart)
+        empty_frame: frame with a sheet or an atlas: which frame
+        max: int how many places; 0: the most it has had
+        gap: number
+        pivot: pair (0, 0.5): the row starts at the entity
+        alpha: number
+        layer: int
+        order: int
+        filter: enum (nearest, linear)"""
+
+    def __init__(self, var: str, image: Any, *, frame: Union[int, str] = None, empty: Any = None, empty_frame: Union[int, str] = None, max: int = 0, gap: float = 2, pivot: Union[float, Tuple[float, float]] = (0, 0.5), alpha: float = 1, layer: int = 0, order: int = 0, filter: str = 'nearest'):
+        pass
+
+
 class TouchButton:
     """An on-screen button (ui=True entity with a Shape/Sprite) that holds a key: left, right, jump, space...
         key: string
@@ -514,6 +590,43 @@ class TouchButton:
         size: pair"""
 
     def __init__(self, key: str, *, radius: float = 0, size: Union[float, Tuple[float, float]] = (0, 0)):
+        pass
+
+
+class Joystick:
+    """An analog stick on the screen (ui=True entity, at its centre): the thumb drags the knob, and the controllers read it as the arrows, with every speed in between. Draws itself.
+        radius: number the ring; it takes the thumb from a little outside it
+        color: color
+        alpha: number
+        dead_zone: number the middle that counts as still, 0..1 of the radius
+        layer: int"""
+
+    def __init__(self, *, radius: float = 48, color: str = '#ffffff', alpha: float = 0.5, dead_zone: float = 0.15, layer: int = 0):
+        pass
+
+
+class OnSwipe:
+    """Runs actions when a finger swipes across the screen: left, right, up, down or any (once per touch; not from a finger on a button).
+        direction: enum (any, left, right, up, down)
+        actions: actions
+        distance: number how far the finger travels, in units of the game's size
+        time: number within how many seconds"""
+
+    def __init__(self, direction: str = 'any', *actions: Any, distance: float = 30, time: float = 0.5):
+        pass
+
+
+class Parallax:
+    """A background that moves slower than the camera: factor 0 stays on the screen (a sky), 1 moves with the world. Its top-left corner is at the entity; it repeats to cover the screen. Behind the world (layer -100); 2D scenes.
+        image: image assets.image(...) (a whole image, not a frame of an atlas)
+        factor: number 0: still on the screen; 0.5: half the camera's pace; 1: with the world
+        repeat: enum (x, y, both, none)
+        layer: int
+        order: int
+        alpha: number
+        filter: enum (linear, nearest) nearest for pixel art"""
+
+    def __init__(self, image: Any, *, factor: float = 0.5, repeat: str = 'x', layer: int = -100, order: int = 0, alpha: float = 1, filter: str = 'linear'):
         pass
 
 
@@ -566,10 +679,50 @@ def respawn(target: str = 'self'):
         target: enum (self, other)"""
 
 
+def damage(amount: float = 1, target: str = 'other'):
+    """Takes points from a Health (by default the one touched: spikes, a bullet, an enemy). Not while it is safe after the last hit.
+        amount: number
+        target: enum (other, self)"""
+
+
+def heal(amount: float = 1, target: str = 'other'):
+    """Gives points back to a Health, up to its max (by default the one touched: a heart to pick up).
+        amount: number
+        target: enum (other, self)"""
+
+
+def checkpoint(target: str = 'other'):
+    """From now on, respawn() brings the target (by default the one touched) back here.
+        target: enum (other, self)"""
+
+
 def deflect(angle: float = 60, target: str = 'self'):
     """Sends a Body away from what it touched, turned by where it touched it: straight from the middle, up to angle degrees at the ends. Its speed stays. A ball on a paddle: OnCollide("paddle", deflect()) on the ball, and the player aims.
         angle: number degrees from straight, at the very end of what it touched
         target: enum (self, other)"""
+
+
+def shake(strength: float = 4, seconds: float = 0.3):
+    """The world shakes (the interface stays still), less and less: a hit, an explosion, a landing.
+        strength: number how far it moves at first, in units of the game's size
+        seconds: number"""
+
+
+def flash(color: str = '#ffffff', seconds: float = 0.2):
+    """The whole screen in a colour, fading out: white for a hit, red for a hurt. "#80ffffff" (alpha first) is half as strong.
+        color: color
+        seconds: number"""
+
+
+def slow_motion(factor: float = 0.3, seconds: float = 1):
+    """Time runs slower for a while (physics, timers, animations, scripts' dt): factor 0.3 is a third of the speed. The finger and the effects keep the real time.
+        factor: number 0.05 to 1
+        seconds: number of real time"""
+
+
+def vibrate(ms: float = 40):
+    """The phone vibrates (a PC does nothing). The game asks for the VIBRATE permission only when it uses this.
+        ms: number milliseconds, 5000 at most"""
 
 
 def exit_game(result: dict = {}):
@@ -587,6 +740,12 @@ def store_add(key: str, amount: float = 1, *, var: str = None):
     """Adds to a number in the store shared with the app (game_get); var="score" adds that variable's value.
         key: string
         amount: number
+        var: string"""
+
+
+def store_max(key: str, var: str):
+    """Keeps the best: the number in the store becomes the variable's value only if that is bigger (a high score the app shows).
+        key: string
         var: string"""
 
 

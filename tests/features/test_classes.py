@@ -123,13 +123,14 @@ class TheTranslationTests(unittest.TestCase):
         self.assertIn("U2033", text)
         self.assertIn("could not tell that the values in this arithmetic are numbers", text)
 
-    def test_a_list_field_is_changed_through_a_copy_and_given_back(self):
-        java = _java(TASK, "    t = Task('a')\n    t.add('x', 1.0)\n")["java/Screen_homeActivity.java"]
+    def test_a_list_field_is_changed_in_place(self):
+        files = _java(TASK, "    t = Task('a')\n    t.add('x', 1.0)\n")
+        java = files["java/Screen_homeActivity.java"]
         add = java[java.index("pythonCallback__apkpy_Task_add(String self"):]
         add = add[:add.index("\n    }\n")]
-        self.assertIn('= ApkpyObjects.get(String.valueOf(self), "items");', add)
-        self.assertIn("_apkpyListAppend(", add)
-        self.assertIn('ApkpyObjects.set(String.valueOf(self), "items", ', add)
+        self.assertIn('_apkpyListAppend(ApkpyObjects.list(String.valueOf(self), "items"), ', add)
+        self.assertNotIn('ApkpyObjects.set(String.valueOf(self), "items", ', add)
+        self.assertIn("java/ApkpyList.java", files)
 
     def test_a_subclass_names_its_parent_and_overrides_go_through_a_dispatcher(self):
         top = ('class Shape:\n    def area(self):\n        return 0\n'
@@ -184,7 +185,7 @@ class TheTranslationTests(unittest.TestCase):
     def test_an_object_is_of_its_class_for_isinstance_of_python_types(self):
         files = _java('class A:\n    pass\n')
         values = files["java/ApkpyValues.java"]
-        self.assertIn("if (isObjectText(v)) return v.substring(10", values)
+        self.assertIn("if (isObjectText(v)) return objectClass(v);", values)
 
 
     def test_a_function_that_returns_from_a_try_keeps_its_kind(self):
@@ -562,11 +563,11 @@ def _generated(source, inputs):
     java = files["java/Screen_homeActivity.java"]
 
     def definition(name):
-        m = re.search(r"^    (?:private|public) (?:static )?(?:final )?[\w.<>\[\]]+ %s\("
-                      % re.escape(name), java, re.M)
-        if not m:
-            return None
-        return java[m.start():java.index("\n    }\n", m.start()) + 7]
+        # Every method of the name: a typed local calls its own overload.
+        found = [java[m.start():java.index("\n    }\n", m.start()) + 7] for m in re.finditer(
+            r"^    (?:private|public) (?:static )?(?:final )?[\w.<>\[\]]+ %s\("
+            % re.escape(name), java, re.M)]
+        return "".join(found) or None
 
     clicks = {}
     for m in re.finditer(r"(\w+)\.setOnClickListener\(new View\.OnClickListener\(\) \{\n"
@@ -612,7 +613,7 @@ def _generated(source, inputs):
         with io.open(os.path.join(work, "android", "util", "Log.java"), "w", encoding="utf-8") as f:
             f.write("package android.util;\npublic final class Log {\n"
                     "    public static int i(String tag, String message) { return 0; }\n}\n")
-        for name in ("ApkpyValues", "ApkpyReactiveState", "ApkpyObjects"):
+        for name in ("ApkpyValues", "ApkpyReactiveState", "ApkpyObjects", "ApkpyList", "ApkpyDict"):
             key = "java/%s.java" % name
             if key in files:
                 with io.open(os.path.join(work, name + ".java"), "w", encoding="utf-8") as f:

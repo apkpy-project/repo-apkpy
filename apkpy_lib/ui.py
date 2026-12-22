@@ -7,11 +7,13 @@ import random as _pyrandom
 import datetime as _pydatetime
 import __main__
 from .theme import nav_colors as _nav_colors
+from .theme import button_touch_band as _button_touch_band
 from .theme import badge_at_end as _badge_at_end
 from .theme import card_text_colors as _card_text_colors
 from .theme import mini_player_colors as _mini_player_colors
 from .theme import system_icon_color as _system_icon_color
 from .theme import content_ink as _content_ink
+from .theme import rows_touch as _rows_touch
 from .theme import app_bar_colors as _app_bar_colors
 from .theme import NAV_ACTIVE_LABEL_BOLD, NAV_BAR_DP, NAV_LABEL_GAP_DP
 from .theme import (
@@ -47,6 +49,18 @@ from .layout_engine import (
 )
 from .maps import ContinuousLocationMixin
 from .features import feeds as feeds_feature
+from .features import motion_layer as _motion_layer
+from .features import list_motion as _list_motion
+from .features import expander as _expander_feature
+from .features import screen_motion as _screen_motion_feature
+from . import screen_motion_rules as _screen_motion_rules
+from . import list_motion_rules as _list_motion_rules
+from . import expander_rules as _expander_rules
+from .features import box_press as _box_press
+from . import state_rules as _state_rules
+from . import animate_rules as _animate_rules
+from . import easing as _easing
+from . import keyframes_rules as _keyframes_rules
 from .features import field as _field_feature
 from .features import keyboard as _keyboard_feature
 from .features import code_editor as _code_editor
@@ -116,10 +130,47 @@ def _icon_token(raw):
         return 'missing'
 
 
-def _icon_subpaths(raw, style='filled'):
+_SYMBOLS_REPORTED = set()
+_SYMBOLS_FLUSH = [False]
+
+
+def _report_missing_symbols():
+    """Material Symbols that could not be fetched, said in one line.
+
+    Gathered until Tk is idle, so a screen of icons that cannot be fetched is
+    one line and not one per icon.
+    """
+    from . import material_symbols as _symbols
+    if _SYMBOLS_FLUSH[0] or not any(label not in _SYMBOLS_REPORTED
+                                    for label in _symbols.MISSING):
+        return
+
+    def flush():
+        _SYMBOLS_FLUSH[0] = False
+        fresh = [label for label in _symbols.MISSING if label not in _SYMBOLS_REPORTED]
+        if fresh:
+            _SYMBOLS_REPORTED.update(fresh)
+            print("[apkpy] Not on this computer yet, and could not be fetched: %s (%s). "
+                  "ApkPy's own icons stand in for them until they can be."
+                  % (", ".join(fresh), _symbols.MISSING[fresh[0]]))
+
+    root = getattr(tk, '_default_root', None)
+    if root is None:
+        flush()
+        return
+    _SYMBOLS_FLUSH[0] = True
+    try:
+        root.after_idle(flush)
+    except Exception:
+        flush()
+
+
+def _icon_subpaths(raw, style=None):
     """Flattened geometry for a catalogue name or a user .svg file."""
     if not _icons.is_file_reference(raw):
-        return _icons.flatten(_icons.path_for(raw, style))
+        path = _icons.path_for(raw, style)
+        _report_missing_symbols()
+        return _icons.flatten(path)
     try:
         return _icons.flatten(_icons.load_svg(_icon_file_path(raw)))
     except Exception as error:
@@ -131,13 +182,15 @@ def _icon_subpaths(raw, style='filled'):
         return _icons.flatten(_icons.path_for('circle'))
 
 
-def _icon_photo(icon, color, size, style='filled'):
+def _icon_photo(icon, color, size, style=None):
     """Tinted, antialiased icon bitmap. ``None`` when Pillow is unavailable."""
     size = max(1, int(round(size)))
     raw = str(icon or '').strip()
     # A PhotoImage belongs to one Tk interpreter: the same key from a root
     # created later named an image that no longer existed.
-    key = (raw, str(color), size, style, id(getattr(tk, '_default_root', None)))
+    # Theme(icons=) draws the same name from another set.
+    key = (raw, str(color), size, style, _icons.theme_set(),
+           id(getattr(tk, '_default_root', None)))
     token = _icon_token(raw)
     cached = _ICON_CACHE.get(key)
     if cached is not None and cached[0] == token:
@@ -180,7 +233,7 @@ def _draw_icon_polygons(canvas, subpaths, cx, cy, color, size, tags):
 
 
 def _draw_material_icon(canvas, icon, cx, cy, color, size=18, tags="icon",
-                        style="filled"):
+                        style=None):
     """Draw an icon from the catalogue shared with the Android compiler."""
     photo = _icon_photo(icon, color, size, style)
     if photo is not None:
@@ -3878,6 +3931,13 @@ def _watch_choice_change(comp):
     _app.root.after_idle(start)
 
 
+def _choice_pack(parent):
+    """Where a checkbox or a radio group sits in its column: across it, or
+    where the column's align-items says, as on the phone."""
+    anchor = _ALIGN_SELF_ANCHOR.get(getattr(parent, '_apkpy_align_items', ''))
+    return {'anchor': anchor} if anchor else {'fill': 'x', 'anchor': 'w'}
+
+
 def _add_leading_gap(widget, gap, horizontal=False):
     """Widen the space before a packed widget by ``gap``.
 
@@ -3991,7 +4051,8 @@ def _material_button_height(
         return int(min_height) if min_height else 48
     top, _right, bottom, _left = padding or (0, 0, 0, 0)
     content_height = max(1, int(line_height)) + top + bottom
-    return max(40 if flex else 48, content_height, int(min_height or 0))
+    # A min-height the stylesheet set is the phone's android:minHeight.
+    return max(int(min_height) if min_height else (40 if flex else 48), content_height)
 
 
 def _material_input_height(line_height, padding=None):
@@ -4184,9 +4245,14 @@ def _nav_label_font(active=False):
     (theme.NAV_ACTIVE_LABEL_BOLD); it was taken out once on the word of a
     phone that had lost every bold, and is back.
     """
+    if _preview_fonts.lookup(_app_family()):
+        # The app's own typeface: medium, as Material labels the bar, and
+        # the open screen's in bold.
+        return _tk_font('', NAV_LABEL_SP,
+                        700 if active and NAV_ACTIVE_LABEL_BOLD else 500)
     if active and NAV_ACTIVE_LABEL_BOLD:
-        return (get_native_font(''), -NAV_LABEL_SP, 'bold')
-    return (get_native_font(''), -NAV_LABEL_SP)
+        return (get_native_font(_app_family()), -NAV_LABEL_SP, 'bold')
+    return (get_native_font(_app_family()), -NAV_LABEL_SP)
 
 
 # ── Custom typefaces ──────────────────────────────────────────────────────────
@@ -4243,8 +4309,7 @@ _MARKDOWN_ROW_SIZE = 10
 
 def _markdown_row_font():
     """A fonte de uma fatia de Markdown numa linha de coleccao."""
-    return (('Segoe UI', _MARKDOWN_ROW_SIZE) if os.name == 'nt'
-            else ('Helvetica', _MARKDOWN_ROW_SIZE))
+    return (_app_font(_MARKDOWN_ROW_SIZE)[0], _MARKDOWN_ROW_SIZE)
 
 
 def _markdown_row_tk_font():
@@ -4362,50 +4427,36 @@ def _warn_font_once(key, message):
     print('[apkpy] ' + message)
 
 
-def font(family, regular=None, bold=None, italic=None, bold_italic=None):
-    """Register a typeface so ``font-family: "<family>"`` can reach it.
+_INSTALLED_FONT_FILES = set()
+# Tk's families, lower case; None until asked, and again after a file is added.
+_TK_FAMILIES = [None]
 
-    The one thing that makes an app stop looking like every other app built
-    with the same tool. Point the slots at ``.ttf`` or ``.otf`` files next to
-    your code; the Android build copies them into the APK and the Previewer
-    loads them for the length of the session, without installing anything.
 
-    ~~~ python
-    font("Tiempos",
-         regular="assets/Tiempos-Regular.ttf",
-         bold="assets/Tiempos-Bold.ttf")
+def _tk_families():
+    if _TK_FAMILIES[0] is None:
+        try:
+            import tkinter.font as _tkfont
+            _TK_FAMILIES[0] = frozenset(name.lower() for name in _tkfont.families())
+        except Exception:
+            return None          # no Tk yet: nothing to check against
+    return _TK_FAMILIES[0]
 
-    theme = Theme(font_family="Tiempos")
-    ~~~
 
-    Args:
-        family:      The name CSS and ``Theme(font_family=...)`` will use.
-        regular:     The upright face. Everything else falls back to it.
-        bold:        Used for ``font-weight: bold``.
-        italic:      Used for ``font-style: italic``.
-        bold_italic: Used when both apply.
+def _tk_faces(entry):
+    """``{slot: (family, bold, italic)}``: how Tk is asked for each file.
 
-    Four slots, because four is what both sides can address. A weight you do
-    not supply is synthesised -- faux bold, a sheared italic -- by Android and
-    by Tk alike.
-
-    On macOS the Previewer cannot load a font file and falls back to the
-    nearest system family, with a note in the console. The APK is unaffected.
+    A file names its own face. Poppins-Bold.ttf is the family "Poppins" asked
+    for in bold; Poppins-Medium.ttf is a family of its own, "Poppins Medium".
+    Each weight of a variable file is one of those too: "Inter SemiBold".
     """
-    files = _fonts.normalise_files({
-        'regular': regular, 'bold': bold,
-        'italic': italic, 'bold_italic': bold_italic,
-    })
-    if not files:
-        raise ValueError(
-            'font("%s") needs at least one file, e.g. regular="Inter.ttf"'
-            % family
-        )
-
-    tk_families = {}
-    for slot, path in files.items():
+    family = entry['name']
+    faces, refused, variable = {}, set(), {}
+    for slot, path in entry['files'].items():
         resolved = path if os.path.isabs(path) else os.path.abspath(path)
+        if resolved in refused:
+            continue
         if not os.path.exists(resolved):
+            refused.add(resolved)
             _warn_font_once(
                 resolved,
                 'font("%s", %s=...): no file at %s -- falling back to the '
@@ -4413,29 +4464,160 @@ def font(family, regular=None, bold=None, italic=None, bold_italic=None):
                 % (family, slot, path),
             )
             continue
-        # Tk is asked for a family by name, so the file has to say what it is.
-        # A file called Inter-Bold.ttf may introduce itself as "Inter" -- in
-        # which case Tk picks the bold face on its own -- or as "Inter Bold",
-        # which is a separate family and has to be named explicitly.
-        name = _fonts.family_name_from_file(resolved)
-        if not name:
+        if slot in (entry.get('variations') or {}):
+            weight, slanted = _fonts.SLOTS[slot]
+            if (resolved, slanted) not in variable:
+                variable[(resolved, slanted)] = _fonts.tk_faces_from_variable(resolved, slanted)
+            face = variable[(resolved, slanted)].get(weight)
+        else:
+            face = _fonts.tk_face_from_file(resolved)
+        if not face:
+            refused.add(resolved)
             _warn_font_once(
                 resolved,
                 'font("%s", %s=...): %s is not a font file I can read.'
                 % (family, slot, path),
             )
             continue
-        if _install_font_file(resolved):
-            tk_families[slot] = name
-        else:
-            _warn_font_once(
-                'platform:' + family,
-                'font("%s"): this platform will not load a font file into the '
-                'Previewer, so the desktop shows the nearest system family. '
-                'The font still ships in the APK.' % family,
-            )
+        if resolved not in _INSTALLED_FONT_FILES:
+            if not _install_font_file(resolved):
+                refused.add(resolved)
+                _warn_font_once(
+                    'platform:' + family,
+                    'font("%s"): this platform will not load a font file into the '
+                    'Previewer, so the desktop shows the nearest system family. '
+                    'The font still ships in the APK.' % family,
+                )
+                continue
+            _INSTALLED_FONT_FILES.add(resolved)
+            _TK_FAMILIES[0] = None
+        faces[slot] = face
+    return faces
 
-    return _preview_fonts.register(family, files, tk=tk_families)
+
+def _existing_faces(entry):
+    """The faces of a family that Tk has. One it does not have would be
+    drawn in Tk's default font, with nothing to say so."""
+    faces = (entry or {}).get('tk') or {}
+    known = _tk_families() if faces else None
+    if known is None:
+        return faces
+    return {slot: face for slot, face in faces.items() if face[0].lower() in known}
+
+
+def _app_family():
+    """The body's font-family, when it reaches every text with no family of
+    its own -- as the Android theme carries it: a font() family, a serif or a
+    monospace. Otherwise '', the system's."""
+    family = str((global_styles.get('body') or {}).get('font-family') or '').strip()
+    if _preview_fonts.lookup(family) or family.lower() in ('serif', 'monospace'):
+        return family
+    return ''
+
+
+def _tk_font(raw, size, weight=None, italic=False):
+    """``(family, -size, *mods)`` for text in ``raw`` -- the app's when empty.
+
+    The size is in pixels. A typeface of the app's own is asked for by the
+    face that has the weight (fonts.resolve), and what it does not have is
+    faked the way Android fakes it.
+    """
+    raw = str(raw or '').strip() or _app_family()
+    faces = _existing_faces(_preview_fonts.lookup(raw))
+    if faces:
+        slot, fake_bold, fake_italic = _fonts.resolve(
+            set(faces), _fonts.css_weight(weight), bool(italic))
+        family, bold, slanted = faces[slot]
+        return ((family, -size)
+                + (('bold',) if bold or fake_bold else ())
+                + (('italic',) if slanted or fake_italic else ()))
+    mods = _parse_font_weight_tk({'font-weight': str(weight or ''),
+                                  'font-style': 'italic' if italic else ''})
+    return (get_native_font(raw), -size, *mods)
+
+
+def _app_font(size, *mods):
+    """A part of the app that has a size of its own, in the app's typeface.
+
+    ``_app_font(11, 'bold')`` is what ``('Segoe UI', 11, 'bold')`` was. The
+    size stays as it is given: points, or pixels when negative.
+    """
+    found = _tk_font('', abs(size), 700 if 'bold' in mods else 400, 'italic' in mods)
+    return (found[0], size) + tuple(found[2:])
+
+
+def font(family=None, regular=None, bold=None, italic=None, bold_italic=None,
+         light=None, medium=None, semibold=None, google=None, weights=None):
+    """Register a typeface so ``font-family: "<family>"`` can reach it.
+
+    The one thing that makes an app stop looking like every other app built
+    with the same tool. A typeface of Google Fonts is fetched once and kept in
+    ``~/.apkpy/fonts``; your own are ``.ttf`` or ``.otf`` files next to your
+    code. The Android build copies them into the APK and the Previewer loads
+    them for the length of the session, without installing anything.
+
+    ~~~ python
+    font(google="Inter")
+    font("Tiempos",
+         regular="assets/Tiempos-Regular.ttf",
+         bold="assets/Tiempos-Bold.ttf")
+
+    theme = Theme(font_family="Inter")
+    ~~~
+
+    Args:
+        family:      The name CSS and ``Theme(font_family=...)`` will use.
+                     A Google typeface goes by its own name when not given.
+        google:      A family of Google Fonts: ``"Inter"``, ``"Poppins"``.
+        weights:     The weights to bring from Google, 100 to 900. A family
+                     with every weight in one file brings them all; another
+                     brings 400, 500, 600 and 700 when it has them.
+        italic:      ``True`` to bring the italics with ``google=``, or the
+                     italic file of your own typeface.
+        regular, light, medium, semibold, bold, bold_italic:
+                     The files of your own typeface, one per weight. The
+                     upright regular is what everything else falls back to.
+
+    A weight you do not supply is the nearest you did, and a bold or an
+    italic that is missing is synthesised -- by Android and by Tk alike.
+
+    On macOS the Previewer cannot load a font file and falls back to the
+    nearest system family, with a note in the console. The APK is unaffected.
+    """
+    if google is not None:
+        from . import google_fonts
+        given = [name for name, value in (
+            ('regular', regular), ('light', light), ('medium', medium),
+            ('semibold', semibold), ('bold', bold), ('bold_italic', bold_italic))
+            if value is not None]
+        if given:
+            google_fonts.refuse(
+                'font(google=...) brings its own files, so %s= cannot be given too.'
+                % given[0], '%s=...' % given[0])
+        entry = google_fonts.declare(_preview_fonts, family, google, weights,
+                                     False if italic is None else italic)
+        entry['tk'] = _tk_faces(entry)
+        return entry
+    if weights is not None:
+        from . import google_fonts
+        google_fonts.refuse(
+            'weights= picks the weights of a Google typeface, and this font() '
+            'names files of its own.', 'weights=%r' % (weights,))
+    if not family:
+        raise ValueError('font() needs a family name, or google="Inter"')
+    files = _fonts.normalise_files({
+        'regular': regular, 'light': light, 'medium': medium,
+        'semibold': semibold, 'bold': bold,
+        'italic': italic, 'bold_italic': bold_italic,
+    })
+    if not files:
+        raise ValueError(
+            'font("%s") needs at least one file, e.g. regular="Inter.ttf"'
+            % family
+        )
+    entry = _preview_fonts.register(family, files)
+    entry['tk'] = _tk_faces(entry)
+    return entry
 
 
 def _body_text_size():
@@ -4468,7 +4650,8 @@ def _parse_font_weight_tk(style_dict):
     weight = style_dict.get('font-weight', '').strip().lower()
     style  = style_dict.get('font-style',  '').strip().lower()
     mods = []
-    if weight in ('bold', '700', '800', '900'):
+    # Tk has normal and bold, and a medium is nearer bold.
+    if weight in ('bold', '500', '600', '700', '800', '900'):
         mods.append('bold')
     if style == 'italic':
         mods.append('italic')
@@ -4483,23 +4666,15 @@ def _build_tk_font(style_dict, default_size=14):
     maiores do que o valor CSS indica). Com valor negativo ficamos 1 CSS-px = 1px
     no ecrã, igual ao dp no Android Studio.
     Ex: ('Segoe UI', -18, 'bold')  → 18 px exactos
+
+    A style with no font-family is in the app's typeface, as on the phone,
+    where the theme carries it.
     """
-    size   = _parse_font_size(style_dict, default=default_size)
-    mods   = _parse_font_weight_tk(style_dict)
-    raw    = style_dict.get('font-family', '')
-    entry  = _preview_fonts.lookup(raw)
-    faces  = (entry or {}).get('tk') or {}
-    if faces:
-        # A registered typeface names its own faces. Whatever slot the
-        # app did not supply stays in `mods`, so Tk fakes exactly what
-        # Android fakes.
-        slot, synth_bold, synth_italic = _fonts.resolve_slot(
-            set(faces), 'bold' in mods, 'italic' in mods)
-        if slot:
-            mods = ((['bold'] if synth_bold else [])
-                    + (['italic'] if synth_italic else []))
-            return (faces[slot], -size, *mods)
-    return (get_native_font(raw), -size, *mods)  # negativo = píxeis exactos
+    return _tk_font(
+        style_dict.get('font-family', ''),
+        _parse_font_size(style_dict, default=default_size),
+        style_dict.get('font-weight'),
+        str(style_dict.get('font-style', '')).strip().lower() == 'italic')
 
 
 # --- Antialiased shapes -----------------------------------------------------
@@ -5195,6 +5370,183 @@ def _motion_preset():
     return global_styles.get('__theme__', {}).get('motion', _motion.DEFAULT_PRESET)
 
 
+_MOTION_STATE = '__apkpy_motion_'
+# The state a disabled component wears: the app's own, with :disabled over it.
+_AUTO_STATE = '__apkpy_auto_'
+_DEAF_TAG = 'apkpy_disabled'
+_DEAF_EVENTS = ('<ButtonPress-1>', '<ButtonRelease-1>', '<B1-Motion>', '<Double-Button-1>',
+                '<Triple-Button-1>', '<ButtonPress-3>', '<ButtonRelease-3>', '<Key>',
+                '<Enter>', '<Leave>')
+
+
+def _auto_state(comp):
+    """The state a button or a field reads: only the disabled one. set_state()
+    has no drawable for them on the phone, so they do not wear the others."""
+    state = getattr(comp, '_apkpy_state', None)
+    return state if str(state or '').startswith(_AUTO_STATE) else None
+
+
+def _disabled_block(comp):
+    """What :disabled changes on this component. The one disable() was called
+    on takes all of it; what is inside it, its background and border, which is
+    what setEnabled(false) reaches on the phone through its drawable."""
+    comp_id = comp.kwargs.get('comp_id')
+    found = _state_rules.block(global_styles, comp.comp_type, comp_id, 'disabled')
+    if not getattr(comp, '_apkpy_disabled_top', False):
+        return {key: value for key, value in found.items() if key in (
+            'background-color', 'backgroundcolor', 'background', 'border-color', 'bordercolor')}
+    block = dict(found)
+    opacity = _state_rules.disabled_opacity(global_styles, comp.comp_type, comp_id)
+    if opacity is not None:
+        block['opacity'] = str(opacity)
+    return block
+
+
+def _wear_disabled(comp):
+    """Put on, or take off, the look of disable(): a state of its own, made of
+    the app's state and the :disabled block, which every renderer reads."""
+    current = getattr(comp, '_apkpy_state', None)
+    own = current
+    if str(current or '').startswith((_AUTO_STATE, _MOTION_STATE)):
+        own = getattr(comp, '_apkpy_state_own', None)
+    comp._apkpy_state_own = own
+    if not comp.kwargs.get('_disabled'):
+        comp._apkpy_state = own
+        return
+    comp_id = comp.kwargs.get('comp_id')
+    aliases = {'input_field': 'inputs', 'list_view': 'list'}
+    kinds = [kind for kind in (comp.comp_type, aliases.get(comp.comp_type), comp_id) if kind]
+    block = {}
+    if own:
+        for kind in kinds:
+            block.update(global_styles.get('%s:%s' % (kind, own), {}))
+    block.update(_disabled_block(comp))
+    name = _AUTO_STATE + str(id(comp))
+    for kind in kinds:
+        global_styles['%s:%s' % (kind, name)] = block
+    comp._apkpy_state = name
+
+
+def _deafen(widgets):
+    """Nothing here answers a tap or a key, as setEnabled(false) on the phone:
+    a bind tag in front of every widget's own, so no renderer has to know."""
+    pending = [widget for widget in widgets if widget is not None]
+    if not pending:
+        return
+    try:
+        root = pending[0].winfo_toplevel()
+        if not getattr(root, '_apkpy_deaf_ready', False):
+            for sequence in _DEAF_EVENTS:
+                root.bind_class(_DEAF_TAG, sequence, lambda _event: 'break')
+            root._apkpy_deaf_ready = True
+    except tk.TclError:
+        return
+    while pending:
+        widget = pending.pop()
+        try:
+            pending.extend(widget.winfo_children())
+            tags = widget.bindtags()
+            if _DEAF_TAG not in tags:
+                widget.bindtags((_DEAF_TAG,) + tuple(tags))
+        except tk.TclError:
+            continue
+        for option in ({'cursor': 'arrow'}, {'takefocus': 0}):
+            try:
+                widget.configure(**option)
+            except tk.TclError:
+                pass
+
+
+def _box_press_of(comp, behind):
+    """The pressed colour of a box with on_click, or None: pressed-color, or
+    the background of its :pressed block (theme.component_style folds it)."""
+    style = component_style(global_styles, comp.comp_type, comp.kwargs.get('comp_id'),
+                            variant=comp.kwargs.get('variant') if comp.comp_type == 'card' else None,
+                            viewport=_style_viewport)
+    colour = _get_style_pressed_color(style)
+    if not colour:
+        # Material's state layer, which the phone draws as a ripple over a
+        # container and a MaterialCardView draws over itself.
+        if not _state_rules.tap_layer(style):
+            return None
+        own = _tk_color(_get_style_bg(style), behind)
+        ink = _get_style_fg(style) if comp.comp_type == 'container' else None
+        if not ink:
+            ink = (getattr(_active_theme, 'tokens', None) or {}).get('text') or _get_style_fg(style)
+        layer = _state_rules.layer_colour(_tk_color(ink, '#212121'))
+        return _box_press.BoxPress(comp, _tk_color(_alpha.over(layer, own), own), 0)
+    plain = _tk_color(_alpha.over(colour, behind), behind)
+    # A MaterialCardView's colour list changes at once; a box's selector fades.
+    ms = 0 if comp.comp_type == 'card' else _state_rules.press_fade_ms(style, _motion_preset())
+    return _box_press.BoxPress(comp, plain, ms)
+
+
+def _motion_restyle(comp, colours):
+    """Draw `comp` again in the colours animate() moved it to.
+
+    A state of its own (`id:__apkpy_motion_<n>`), made of the state it wears
+    and the colours over it, so every renderer that reads a state reads these;
+    set_state() puts the component's own state back and the colours go, as
+    _apkpySetState puts back the phone's drawable.
+    """
+    own = getattr(comp, '_apkpy_state', None)
+    if str(own or '').startswith((_MOTION_STATE, _AUTO_STATE)):
+        own = getattr(comp, '_apkpy_state_own', None)
+    comp._apkpy_state_own = own
+    name = _MOTION_STATE + str(id(comp))
+    kinds = [kind for kind in (comp.comp_type, comp.kwargs.get('comp_id')) if kind]
+    block = {}
+    if own:
+        for kind in kinds:
+            block.update(global_styles.get('%s:%s' % (kind, own), {}))
+    if comp.kwargs.get('_disabled'):
+        block.update(_disabled_block(comp))
+    if 'background' in colours:
+        block['background-color'] = colours['background']
+    if 'color' in colours:
+        block['color'] = colours['color']
+    for kind in kinds:
+        global_styles['%s:%s' % (kind, name)] = block
+    comp._apkpy_state = name
+    app = _app._get() if hasattr(_app, '_get') else None
+    if app is not None and getattr(comp, '_apkpy_render_args', None):
+        try:
+            app.rerender_component(comp)
+        except tk.TclError:
+            pass
+
+
+def _state_transition(comp):
+    """(ms, curve, delay) set_state() fades over, from `transition:` in the
+    component's own block (its background, or failing that its text colour),
+    as overlays.py reads it for the phone; None without one."""
+    kind = 'inputs' if comp.comp_type == 'input_field' else comp.comp_type
+    style = component_style(global_styles, kind, comp.kwargs.get('comp_id'),
+                            variant=comp.kwargs.get('variant'), viewport=_style_viewport)
+    preset = _motion_preset()
+    return (_animate_rules.transition_for(style, 'background', preset)
+            or _animate_rules.transition_for(style, 'color', preset))
+
+
+def _keyframe_colour(text):
+    try:
+        return _animate_rules.colour_of(text)
+    except Exception:
+        return None
+
+
+def _motion_behind(comp):
+    """The colour behind a component: what it fades to, and what fills the
+    place a moved picture of it left."""
+    try:
+        value = comp.widget.master.cget('bg')
+        if str(value).startswith('#'):
+            return str(value)
+    except Exception:
+        pass
+    return _rgb_to_hex(*_theme_background())
+
+
 _FADE_MAX_WIDGETS = 220
 _FADE_STATE_ATTR = '_apkpy_fade_state'
 
@@ -5332,166 +5684,6 @@ def _fade_component(widget, show, duration_ms, on_done=None):
     _step(0)
     return True
 
-
-def _animate_widget(root, widget, style_dict, spacer=None, canvas=None,
-                    fill_color=None, text_color=None):
-    """Keyframe engine for the Tk Previewer.
-
-    Reads ``animation-name``/``animation-duration``, finds the matching
-    ``@keyframes`` and interpolates frame by frame with ``root.after``.
-
-    Animated properties -- all four the Android generator supports, so a
-    keyframe cannot work on the phone and do nothing here:
-
-    * ``opacity``     -- interpolates the colour towards the theme background
-    * ``margin-top``  -- the spacer frame above the widget
-    * ``margin-left`` -- horizontal padding on the widget itself
-    * ``scale``       -- canvas items where there is a canvas; elsewhere Tk
-      cannot scale a widget, so it degrades to a fade of the same duration
-
-    The curve is :func:`apkpy_lib.motion.ease`, the same cubic bezier the
-    generated Android ``<set>`` names.
-    """
-    anim_name = style_dict.get('animation-name')
-    if not anim_name:
-        return
-    frames = global_keyframes.get(anim_name)
-    if not frames:
-        return
-    if _motion.is_disabled(_motion_preset()):
-        return
-
-    from_dict = frames.get('from', frames.get('0%', {}))
-    to_dict   = frames.get('to',   frames.get('100%', {}))
-
-    duration_ms = _motion.parse_duration(
-        style_dict.get('animation-duration'), 600)
-    frame_ms = 16  # ~60 fps
-    total_frames = max(1, int(duration_ms / frame_ms))
-
-    # ─ opacity ─────────────────────────────────────────
-    do_opacity = 'opacity' in from_dict or 'opacity' in to_dict
-    f_opacity  = _parse_anim_val(from_dict.get('opacity', 1.0), 1.0)
-    t_opacity  = _parse_anim_val(to_dict.get('opacity',   1.0), 1.0)
-
-    bg_rgb = _theme_background()
-    if text_color:
-        real_fg_rgb = _hex_to_rgb(text_color)
-    else:
-        try:
-            actual_fg = (fill_color or '#e0e0e0') if canvas else widget.cget('fg')
-            real_fg_rgb = _hex_to_rgb(actual_fg)
-        except Exception:
-            real_fg_rgb = (33, 33, 33)
-
-    # ─ margin-top ──────────────────────────────────────
-    do_margin = spacer is not None and (
-        'margin-top' in from_dict or 'margin-top' in to_dict)
-    f_margin  = _parse_anim_val(from_dict.get('margin-top', 0), 0)
-    t_margin  = _parse_anim_val(to_dict.get('margin-top',   0), 0)
-
-    # ─ margin-left ─────────────────────────────────────
-    # Android translates the view on X; here the equivalent lever is the
-    # widget's own horizontal padding inside its packer.
-    target = widget if widget is not None else canvas
-    do_margin_x = target is not None and (
-        'margin-left' in from_dict or 'margin-left' in to_dict)
-    f_margin_x = _parse_anim_val(from_dict.get('margin-left', 0), 0)
-    t_margin_x = _parse_anim_val(to_dict.get('margin-left',   0), 0)
-    if do_margin_x:
-        try:
-            do_margin_x = bool(target.pack_info())
-        except Exception:
-            do_margin_x = False
-
-    # ─ scale ───────────────────────────────────────────
-    has_scale = 'scale' in from_dict or 'scale' in to_dict
-    f_scale = _parse_anim_val(from_dict.get('scale', 1.0), 1.0)
-    t_scale = _parse_anim_val(to_dict.get('scale',   1.0), 1.0)
-    do_scale = has_scale and canvas is not None
-    if has_scale and not do_scale and not do_opacity:
-        # Tk cannot scale a plain widget. Rather than silently doing nothing --
-        # which is what happened before, and made `scale` look broken on the
-        # desktop while it worked on the phone -- fade over the same duration.
-        do_opacity = True
-        f_opacity, t_opacity = (0.0, 1.0) if f_scale < t_scale else (1.0, 1.0)
-    scale_state = [1.0]
-
-    def _step(frame_idx):
-        t_eased = _motion.ease(frame_idx / float(total_frames))
-
-        if do_opacity:
-            cur_opacity = _lerp(f_opacity, t_opacity, t_eased)
-            if canvas is not None:
-                fr = _hex_to_rgb(fill_color or '#e0e0e0')
-                cur = _rgb_to_hex(
-                    _lerp(bg_rgb[0], fr[0], cur_opacity),
-                    _lerp(bg_rgb[1], fr[1], cur_opacity),
-                    _lerp(bg_rgb[2], fr[2], cur_opacity),
-                )
-                try:
-                    canvas.itemconfig('body', fill=cur)
-                except Exception:
-                    pass
-            else:
-                try:
-                    widget.config(fg=_rgb_to_hex(
-                        _lerp(bg_rgb[0], real_fg_rgb[0], cur_opacity),
-                        _lerp(bg_rgb[1], real_fg_rgb[1], cur_opacity),
-                        _lerp(bg_rgb[2], real_fg_rgb[2], cur_opacity),
-                    ))
-                except Exception:
-                    pass
-
-        if do_margin:
-            try:
-                spacer.config(height=max(0, int(_lerp(f_margin, t_margin, t_eased))))
-            except Exception:
-                pass
-
-        if do_margin_x:
-            try:
-                offset = max(0, int(_lerp(f_margin_x, t_margin_x, t_eased)))
-                target.pack_configure(padx=(offset, 0))
-            except Exception:
-                pass
-
-        if do_scale:
-            try:
-                wanted = _lerp(f_scale, t_scale, t_eased) or 1.0
-                factor = wanted / scale_state[0]
-                width = canvas.winfo_width() or 1
-                height = canvas.winfo_height() or 1
-                canvas.scale('all', width / 2.0, height / 2.0, factor, factor)
-                scale_state[0] = wanted
-            except Exception:
-                pass
-
-        if frame_idx < total_frames:
-            root.after(frame_ms, lambda: _step(frame_idx + 1))
-            return
-
-        # Exact final values: an eased curve must not leave a rounding residue.
-        if do_opacity and canvas is None:
-            try:
-                widget.config(fg=text_color or _rgb_to_hex(*real_fg_rgb))
-            except Exception:
-                pass
-        if do_margin:
-            try:
-                spacer.config(height=max(0, int(t_margin)))
-            except Exception:
-                pass
-        if do_margin_x:
-            try:
-                target.pack_configure(padx=(max(0, int(t_margin_x)), 0))
-            except Exception:
-                pass
-
-    _step(0)
-
-
-# ─── ParamRef ─────────────────────────────────────────────────────────────────
 
 class _ParamRef:
     """Referência lazy a um parâmetro de ecrã — re-avaliada no momento do render.
@@ -5700,11 +5892,14 @@ def _widget_alive(widget):
         return False
 
 
-def _bind_box_tap(widgets, callback):
+def _bind_box_tap(widgets, callback, press=None):
     """A container or card with on_click: a tap anywhere on it, as the phone's
     setOnClickListener on the box. Tk events do not bubble, so every widget
-    inside answers -- except one with a tap of its own (a button)."""
+    inside answers -- except one with a tap of its own (a button). ``press``
+    shows the pressed colour while the pointer is down."""
     def _tap(_event=None):
+        if press is not None:
+            press.up()
         callback()
 
     pending = list(widgets)
@@ -5715,8 +5910,30 @@ def _bind_box_tap(widgets, callback):
             if widget.bind('<ButtonRelease-1>') or widget.bind('<Button-1>'):
                 continue
             widget.bind('<ButtonRelease-1>', _tap, add='+')
+            if press is not None:
+                widget.bind('<ButtonPress-1>', press.down, add='+')
             widget.configure(cursor='hand2')
         except Exception:
+            pass
+
+
+def _cancel_pending_jobs(event):
+    """The Previewer's window is closing: nothing it scheduled may run after.
+
+    Tk deletes the Python side of an after() when the window goes, but not the
+    job: a relayout or a movement still waiting then printed "invalid command
+    name ..._refresh" into the terminal as the window closed."""
+    root = event.widget
+    if not isinstance(root, tk.Tk):
+        return
+    try:
+        jobs = root.tk.splitlist(root.tk.call('after', 'info'))
+    except tk.TclError:
+        return
+    for job in jobs:
+        try:
+            root.after_cancel(job)
+        except (tk.TclError, ValueError):
             pass
 
 
@@ -6067,6 +6284,7 @@ class ComponentDef:
 
     def show(self):
         """Mostra o componente (ex: spinner) e, no caso do spinner, retoma a animação."""
+        _was_hidden = getattr(self, '_reactive_visible', True) is False
         self._reactive_visible = True
         fn = getattr(self, '_component_show', None) or getattr(self, '_spin_show', None)
         if fn:
@@ -6085,6 +6303,14 @@ class ComponentDef:
                 pass
         _fade_component(self.widget, True, self._visibility_ms())
         _queue_preview_relayout(self.widget)
+        if _was_hidden and self.widget is not None:
+            # A glass comes in as the light bends more (ApkpyGlass.checkShown).
+            from .features import glass as _glass_feature
+            from . import glass_rules as _glass_rules
+            try:
+                _glass_feature.appear_in(self.widget, _glass_rules.appear_ms(_motion_preset()))
+            except Exception:
+                pass
 
     def set_state(self, state=None):
         """Wear the stylesheet's ``id:state`` block over the component's own
@@ -6092,13 +6318,34 @@ class ComponentDef:
         Background, gradient, border, corners, text colour and opacity change;
         on the phone, the drawable and the colours compiled for that state."""
         state = str(state) if state else None
-        if getattr(self, '_apkpy_state', None) == state:
+        current = getattr(self, '_apkpy_state', None)
+        moved = str(current or '').startswith(_MOTION_STATE)
+        if current == state and not moved:
             return
+        # As on the phone (ApkpyMotion.stopMoving in _apkpySetState): a state
+        # stops a movement where it is and drops the colours animate() left;
+        # a number counting (count_to) goes on counting.
+        _motion_layer.stop(self, counting=False)
+        _motion_layer.state_of(self)['colours'] = {}
         self._apkpy_state = state
+        self._apkpy_state_own = state
+        if self.kwargs.get('_disabled'):
+            _wear_disabled(self)
         app = _app._get() if hasattr(_app, '_get') else None
         if app is not None and getattr(self, '_apkpy_render_args', None):
-            try:
+            # With `transition:` in its own block, the old look fades into the
+            # new one -- on the phone, ApkpyMotion.crossfade in _apkpySetState.
+            found = _state_transition(self)
+
+            def _redraw():
                 app.rerender_component(self)
+            try:
+                if found and found[0] > 0:
+                    # No delay: the phone's crossfade starts with the state.
+                    _motion_layer.crossfade(self, _redraw, found[0], curve=found[1],
+                                            background_of=_motion_behind)
+                else:
+                    _redraw()
             except tk.TclError:
                 pass
 
@@ -6128,9 +6375,171 @@ class ComponentDef:
         if not _fade_component(self.widget, False, self._visibility_ms(), _remove):
             _remove()
 
-    def set_value(self, value):
+    # --- Movement (features/motion_layer.py; on the phone, ApkpyMotion) -------
+
+    def animate(self, opacity=None, x=None, y=None, scale=None, rotate=None,
+                background=None, color=None, duration=None, curve=None, delay=0,
+                loop=False, reverse=False, then=None):
+        """Move the component from where it is to these values.
+
+        ``opacity`` 0..1, ``x``/``y`` in px from where the layout put it,
+        ``scale`` (1 is its own size), ``rotate`` in degrees, ``background``
+        and ``color`` as any CSS colour. ``duration`` in ms (the theme's
+        visibility moment without one), ``curve`` one of easing.names(),
+        ``then`` a function called at the end. ``loop=True`` repeats it;
+        ``reverse=True`` comes back: once on its own, every second pass with
+        ``loop``. On the phone it is one ValueAnimator from the same values,
+        through the same curve.
+        """
+        targets = {name: value for name, value in (
+            ('opacity', opacity), ('x', x), ('y', y), ('scale', scale),
+            ('rotate', rotate)) if value is not None}
+        if background is not None:
+            targets['background'] = _animate_rules.colour_of(background)
+        if color is not None:
+            targets['color'] = _animate_rules.colour_of(color)
+        if not targets:
+            _animate_rules.refuse('animate() was given nothing to move.',
+                                  '%s.animate(...)' % (self.kwargs.get('comp_id') or 'comp'))
+        spec = _animate_rules.curve_of(curve)
+        ms = _animate_rules.duration_of(duration, _motion_preset())
+        wait = 0 if not delay else (_motion.parse_duration(delay, 0) or 0)
+        return _motion_layer.animate(
+            self, targets, ms, curve=spec, delay=wait, loop=loop, reverse=reverse,
+            then=then, background_of=_motion_behind, restyle=_motion_restyle)
+
+    def _gesture(self, name, duration=None, then=None):
+        first, steps, moments = _animate_rules.GESTURES[name]
+        total = _animate_rules.duration_of(duration, _motion_preset(), moments=moments)
+        _motion_layer.sequence(
+            self, [(targets, total * share, curve) for targets, share, curve in steps],
+            then=then, start=first or None,
+            background_of=_motion_behind, restyle=_motion_restyle)
+
+    def fade_in(self, duration=None, then=None):
+        """From see-through to there."""
+        self._gesture('fade_in', duration, then)
+
+    def fade_out(self, duration=None, then=None):
+        """From there to see-through (it keeps its place; hide() gives it up)."""
+        self._gesture('fade_out', duration, then)
+
+    def pop(self, duration=None, then=None):
+        """A little bigger and back, on a spring: something new, or done."""
+        self._gesture('pop', duration, then)
+
+    def pulse(self, duration=None, then=None):
+        """Breathes once: look here."""
+        self._gesture('pulse', duration, then)
+
+    def shake(self, duration=None, then=None):
+        """Side to side: not like that (a field with a mistake)."""
+        self._gesture('shake', duration, then)
+
+    def stop_animation(self):
+        """Stop a movement where it is."""
+        _motion_layer.stop(self)
+
+    def disable(self):
+        """Stop answering taps and keys until enable(), with everything inside
+        it. It is drawn as its ``:disabled`` block says, or at 38% opacity
+        without one. On the phone, setEnabled(false)."""
+        self._set_enabled(False)
+
+    def enable(self):
+        """Back from disable(), with everything inside it."""
+        self._set_enabled(True)
+
+    def _set_enabled(self, on):
+        tree, pending = [], [self]
+        while pending:
+            comp = pending.pop()
+            tree.append(comp)
+            try:
+                pending.extend(child for child in comp.children
+                               if isinstance(child, ComponentDef))
+            except TypeError:
+                pass
+        # Drawing it again makes new fields: what was typed goes with them.
+        typed = [(comp, comp.get_value()) for comp in tree
+                 if comp.comp_type in ('inputs', 'input_field') and comp.widget is not None]
+        for comp in tree:
+            if on:
+                comp.kwargs.pop('_disabled', None)
+                comp._apkpy_disabled_top = False
+            else:
+                comp.kwargs['_disabled'] = True
+                if comp is self:
+                    comp._apkpy_disabled_top = True
+            _wear_disabled(comp)
+        app = _app._get() if hasattr(_app, '_get') else None
+        if app is not None and getattr(self, '_apkpy_render_args', None):
+            try:
+                app.rerender_component(self)
+                for comp, value in typed:
+                    if comp.get_value() != value:
+                        comp.set_value(value)
+            except tk.TclError:
+                pass
+
+    def count_to(self, value, duration=None, curve=None, prefix="", suffix="", then=None):
+        """The number this label shows counting to ``value``: from the one it
+        shows now, with as many decimals as ``value`` has, in the theme's
+        "value" moment (``duration`` in ms says otherwise). ``prefix`` and
+        ``suffix`` stay as they are around it: ``count_to(1234, suffix=" steps")``.
+        On the phone it is ApkpyMotion.count, with the same sums
+        (animate_rules.count_*)."""
+        if isinstance(value, _ParamRef):
+            value = value.resolve()
+        target = float(value)
+        prefix, suffix = str(prefix or ""), str(suffix or "")
+        decimals = _animate_rules.count_decimals(target)
+        start = _animate_rules.count_start(self.get_value(), prefix, suffix)
+        spec = _animate_rules.curve_of(curve or _animate_rules.COUNT_CURVE)
+        ms = _animate_rules.duration_of(duration, _motion_preset(),
+                                        moments=_animate_rules.COUNT_MOMENTS)
+        state = _motion_layer.state_of(self)
+        clock = _motion_layer.clock_for(self.widget.winfo_toplevel()) \
+            if self.widget is not None else None
+        if state.get("count") is not None and clock is not None:
+            clock.stop(state["count"])
+        state["count"] = None
+
+        def _show(progress):
+            self.set_value(_animate_rules.count_text(start, target, progress, decimals,
+                                                     prefix, suffix))
+
+        if ms <= 0 or clock is None:
+            _show(1.0)
+            if then is not None:
+                then()
+            return
+
+        def _done():
+            state["count"] = None
+            if then is not None:
+                then()
+
+        track = _motion_layer.Track({"f": 0.0}, {"f": 1.0}, ms, curve=spec,
+                                    apply=lambda values: _show(values["f"]), done=_done)
+        state["count"] = clock.add(track)
+
+    def _swap(self, kind, duration, change):
+        """One content leaving and the next arriving; ApkpyMotion.swap on the phone."""
+        _motion_layer.swap(
+            self, _animate_rules.switch_of(kind),
+            _animate_rules.duration_of(duration, _motion_preset(),
+                                       moments=_animate_rules.SWITCH_MOMENTS),
+            _animate_rules.SWITCH_SHARE,
+            (_animate_rules.SWITCH_OUT, _animate_rules.SWITCH_IN),
+            change, background_of=_motion_behind, restyle=_motion_restyle)
+
+    def set_value(self, value, *, animate=None, duration=None):
         """
         Escreve *value* no componente no Hot Previewer.
+
+        ``animate="fade"``, ``"slide_up"`` or ``"scale"`` (a label or a button)
+        takes the old content out and brings the new one in.
 
         - **inputs text/password/search**: substitui o conteúdo do campo.
         - **inputs checkbox**: define True/False (aceita também 0/1).
@@ -6138,6 +6547,9 @@ class ComponentDef:
         - **inputs radio**: selecciona a opção que corresponda a *value*.
         - **label**: altera o texto visível.
         """
+        if animate is not None:
+            self._swap(animate, duration, lambda: self.set_value(value))
+            return
         if isinstance(value, _ParamRef):
             self._param_ref = value
             value = value.resolve()
@@ -6324,10 +6736,14 @@ class ComponentDef:
         except Exception:
             pass
 
-    def set_src(self, url):
+    def set_src(self, url, *, animate=None, duration=None):
         """Troca a imagem mostrada em runtime (ex.: capa do álbum no now_playing).
         Só faz efeito em componentes `image`. No Android compila para o
-        carregamento remoto da capa pela barra now_playing."""
+        carregamento remoto da capa pela barra now_playing. ``animate="fade"``
+        (or ``"slide_up"``, ``"scale"``) takes the old picture out first."""
+        if animate is not None:
+            self._swap(animate, duration, lambda: self.set_src(url))
+            return
         self.kwargs['src'] = url
         fn = getattr(self, '_reload_image', None)
         if fn is not None:
@@ -6554,7 +6970,13 @@ class BottomNav:
         self.labels  = labels
         self.icons   = icons
 
-def on_click_navigate(screen, data=None, transition="none"):
+def _nav_kind(asked):
+    """What a navigation plays: what it asked for, or else the Theme's."""
+    return _motion.screen_kind(
+        asked, (global_styles.get('__theme__') or {}).get('screen_transition'))
+
+
+def on_click_navigate(screen, data=None, transition=None):
     """
     Navega para 'screen' passando dados opcionais.
     Usar dentro de command= lambdas ou funções.
@@ -6566,7 +6988,7 @@ def on_click_navigate(screen, data=None, transition="none"):
     if data:
         screen._params = {k: str(v) for k, v in data.items()}
     if _app:
-        _app.render_screen(screen, transition=transition)
+        _app.render_screen(screen, transition=_nav_kind(transition))
 
 
 def back():
@@ -6715,8 +7137,9 @@ class Screen:
     def get_param(self, key, default=""):
         return _ParamRef(self, key, default)
 
-    def on_click_navigate(self, button, to, data=None, transition="none"):
-        button.nav_transition = _motion.normalise_transition(transition)
+    def on_click_navigate(self, button, to, data=None, transition=None):
+        button.nav_transition = (None if transition is None
+                                 else _motion.normalise_transition(transition))
         button.nav_target = to
         button.nav_data   = data or {}
 
@@ -6853,6 +7276,7 @@ class AppPreview:
         from . import reload as _reload
         _reload.child_window(self.root)
         install_tk_exception_hook(self.root)
+        self.root.bind('<Destroy>', _cancel_pending_jobs, add='+')
         # The friendly printer stays; this only records the same failure where
         # crash.last() can find it, so the Previewer answers that call the way
         # the phone does instead of always saying "nothing happened".
@@ -6955,6 +7379,9 @@ class AppPreview:
         # Ctrl+Shift+S: the person took a screenshot (display.on_screenshot).
         self.root.bind_all('<Control-Shift-S>', self._screenshot_taken)
         self.root.bind_all('<Control-Shift-s>', self._screenshot_taken)
+        # Ctrl+Shift+W: another wallpaper, for a Theme(dynamic=True).
+        self.root.bind_all('<Control-Shift-W>', self._next_wallpaper)
+        self.root.bind_all('<Control-Shift-w>', self._next_wallpaper)
         self.root.protocol("WM_DELETE_WINDOW", self._close_preview)
 
     # ── which way up, and the bars ───────────────────────────────────────────
@@ -7034,6 +7461,19 @@ class AppPreview:
         """Ctrl+Shift+S: a screenshot of the screen on show."""
         from .features import kit as _kit
         _kit.display._screenshot()
+        return 'break'
+
+    def _next_wallpaper(self, _event=None):
+        """Ctrl+Shift+W: what a Theme(dynamic=True) does on another wallpaper."""
+        from . import theme_roles as _theme_roles
+        declared = _declared_theme[0]
+        if declared is None or not declared.dynamic:
+            return 'break'
+        colour = _theme_roles.next_wallpaper(declared.seed)
+        showing = getattr(_active_theme, 'mode', declared.mode)
+        _declared_theme[0] = declared.with_seed(colour)
+        _apply_appearance(showing)
+        self._status_say("Wallpaper colour %s" % colour)
         return 'break'
 
     def _turn_device(self, _event=None):
@@ -7208,103 +7648,6 @@ class AppPreview:
             except (tk.TclError, RuntimeError):
                 return
 
-    def _slide_screen(self, kind):
-        """Slide the screen that was just rendered into place.
-
-        Only the content moves: the bottom bar and the mini player are packed
-        into the window, not into the layout, so they stay put -- which is also
-        what happens on the phone, where the bar belongs to the Activity chrome.
-
-        Returns False when it could not animate, so nothing pretends to.
-        """
-        kind = _motion.normalise_transition(kind)
-        duration_ms = _motion.duration('screen', _motion_preset())
-        if kind == 'none' or duration_ms <= 0:
-            return False
-
-        horizontal = kind == 'slide'
-        self.root.update_idletasks()
-        distance = (self.root.winfo_width() if horizontal
-                    else self.root.winfo_height())
-        if distance <= 1:
-            return False
-
-        canvas = self._scroll_canvas
-        window_id = getattr(self, '_scroll_window_id', None)
-        layout = self.layout
-        if canvas is not None and window_id is not None:
-            coords = list(canvas.coords(window_id)) + [0.0, 0.0]
-            base_x, base_y = coords[0], coords[1]
-
-            def apply(offset):
-                canvas.coords(
-                    window_id,
-                    base_x + (offset if horizontal else 0),
-                    base_y + (0 if horizontal else offset),
-                )
-
-            def restore():
-                canvas.coords(window_id, base_x, base_y)
-        else:
-            try:
-                packing = dict(layout.pack_info())
-                siblings = layout.master.pack_slaves()
-                index = siblings.index(layout)
-                # pack_info() does not record the order among siblings, and
-                # pack() appends. Without this the layout came back *after* the
-                # app bar and covered it.
-                follower = siblings[index + 1] if index + 1 < len(siblings) else None
-            except Exception:
-                # Managed by neither pack nor a canvas window: leave it alone.
-                return False
-            packing.pop('in', None)
-            parent = layout.master
-            self.root.update_idletasks()
-            # The layout's own box, not the parent's: the app bar shares this
-            # parent and must keep its strip while the content slides under it.
-            base_x, base_y = layout.winfo_x(), layout.winfo_y()
-            width = max(1, layout.winfo_width())
-            height = max(1, layout.winfo_height())
-            layout.pack_forget()
-
-            def apply(offset):
-                layout.place(
-                    in_=parent,
-                    x=base_x + (offset if horizontal else 0),
-                    y=base_y + (0 if horizontal else offset),
-                    width=width, height=height,
-                )
-
-            def restore():
-                layout.place_forget()
-                if follower is not None and follower.winfo_exists():
-                    layout.pack(in_=parent, before=follower, **packing)
-                else:
-                    layout.pack(in_=parent, **packing)
-
-        frame_ms = 16
-        total = max(1, int(duration_ms / frame_ms))
-        token = getattr(self, '_slide_token', 0) + 1
-        self._slide_token = token
-
-        def step(index):
-            if getattr(self, '_slide_token', 0) != token:
-                return          # another navigation started; abandon this one
-            try:
-                if index >= total:
-                    restore()
-                    return
-                apply(distance * (1.0 - _motion.ease(index / float(total))))
-                self.root.after(frame_ms, lambda: step(index + 1))
-            except Exception:
-                try:
-                    restore()
-                except Exception:
-                    pass
-
-        step(0)
-        return True
-
     def _remember_for_back(self, target):
         """Record where a forward navigation came from.
 
@@ -7376,6 +7719,21 @@ class AppPreview:
             except Exception:
                 pass
         comes_back = _from_back or screen is leaving or screen in self._screen_stack
+        self._rendering_anew = not comes_back
+        # Back undoes what opened this screen; the same screen drawn again
+        # (a new theme, a new language) is no change of screen.
+        if _from_back:
+            _moved_kind = getattr(leaving, '_opened_with', 'none')
+        else:
+            _moved_kind = _motion.normalise_transition(transition)
+        _moving = None
+        if leaving is not None and screen is not leaving:
+            _moving = _screen_motion_feature.begin(
+                self, _moved_kind, _from_back, _motion_preset(), screen, leaving)
+        if not _from_back and screen is not leaving:
+            # A screen with a hero fades, and comes back the same way.
+            screen._opened_with = _moving.kind if _moving is not None else _moved_kind
+        self._hero_widgets = {}
         if not comes_back:
             screen._preview_scroll = 0
         if not _from_back:
@@ -7606,10 +7964,13 @@ class AppPreview:
         screen_gap = int(gap_match.group(1)) if gap_match else 0
         root_side = getattr(self, '_flex_side', None) or tk.TOP
         placed_one = False
+        previous_type = None
         # The compiler's 6dp between stacked children is drawn here as a
         # label's own 2px above and below; a gap takes its place on both
         # sides, so a label on a spaced screen drops them.
         self._container._apkpy_stack_gap = screen_gap
+        self._container._apkpy_align_items = str(
+            screen_style.get('align-items', '')).strip().lower()
 
         # Loop raiz
         overlay_comps = []
@@ -7623,9 +7984,11 @@ class AppPreview:
             added = [w for w in target.pack_slaves() if w not in before]
             if not added:
                 continue
-            if placed_one and screen_gap:
+            if placed_one and screen_gap and not (
+                    root_side != tk.LEFT and _rows_touch(previous_type, comp.comp_type)):
                 _add_leading_gap(added[0], screen_gap, root_side == tk.LEFT)
             placed_one = True
+            previous_type = comp.comp_type
 
         self._active_screen = screen
         # The panel belongs to the screen it was opened over; on the phone
@@ -7660,8 +8023,8 @@ class AppPreview:
                     self._app_bar_scroll_update(max(0, int(self._scroll_canvas.canvasy(0))))
             except Exception:
                 pass
-        if transition:
-            self._slide_screen(transition)
+        if _moving is not None:
+            _moving.land()
 
     def _render_screen_overlays(self, comps, bg):
         """A screen's own ``position: absolute`` children, over its content.
@@ -7678,6 +8041,8 @@ class AppPreview:
         entries = []
         for comp in comps:
             slot = tk.Frame(self.body, bg=bg, bd=0, highlightthickness=0)
+            # Over the content: glass in it photographs what is under it.
+            slot._apkpy_overlay = True
             self._render_comp(comp, slot, False, tk.TOP, bg)
             self._screen_overlays.append(slot)
             entries.append((slot, _preview_child_layout_style(comp), comp))
@@ -8089,7 +8454,23 @@ class AppPreview:
         _look = _nav_look(global_styles)
         _tokens = global_styles.get('__theme__', {}) or {}
         floating = _look['floating']
-        if floating:
+        if floating and _look['glass'] is not None:
+            # bottom_nav { glass: ... }: over the content, as on the phone,
+            # showing what is under it; the content keeps room at its end.
+            _screen_own = global_styles.get(getattr(active_screen, 'id', None) or '', {}) or {}
+            behind = _tk_color(_get_style_bg(_screen_own) or _tokens.get('background'),
+                               '#FFFFFF') or '#FFFFFF'
+            outer, bar, bar_bg, _clear = _floating_nav.build_glass(
+                __import__('sys').modules[__name__], self.body, _look, behind, _tokens)
+            self._bottom_nav_frame = outer
+            _room_in = getattr(self, 'layout', None)
+            if _room_in is not None:
+                try:
+                    tk.Frame(_room_in, bg=tk.Misc.cget(_room_in, 'bg'), height=_clear,
+                             bd=0, highlightthickness=0).pack(side='top', fill='x')
+                except tk.TclError:
+                    pass
+        elif floating:
             # bottom_nav { margin; border-radius }: a card off the edges.
             _screen_own = global_styles.get(getattr(active_screen, 'id', None) or '', {}) or {}
             behind = _tk_color(_get_style_bg(_screen_own) or _tokens.get('background'),
@@ -8108,6 +8489,8 @@ class AppPreview:
         active_color = _floating_nav.plain(_look['active'], bar_bg)
         inactive_color = _floating_nav.plain(_look['inactive'], bar_bg)
         pill_color = _floating_nav.plain(_look['pill'], bar_bg)
+        _glass_bar = getattr(self._bottom_nav_frame, '_apkpy_glass', None) if floating else None
+        _drop_items = []
 
         n = len(bnav.screens)
         for i, (screen, label_text, icon_name) in enumerate(
@@ -8138,12 +8521,13 @@ class AppPreview:
                 highlightthickness=0, borderwidth=0, cursor="hand2",
             )
             icon_canvas.pack(pady=(2, 0))
-            if is_active and style == 'pill':
+            if is_active and style == 'pill' and _glass_bar is None:
                 _create_rounded_rect(
                     icon_canvas, 0, 0, 63, 31, 16,
                     fill=pill_color,
                     outline='',
                 )
+            _drop_items.append(icon_canvas)
             active_name = (getattr(bnav, 'icons_active', None) or bnav.icons)[i]
             _draw_material_icon(
                 icon_canvas,
@@ -8158,8 +8542,32 @@ class AppPreview:
             lbl.pack(pady=(NAV_LABEL_GAP_DP, 0))
 
             # Click handler — e=None para funcionar tanto via bind como command=
+            if _glass_bar is not None:
+                # As on the phone: the drop lifts under the finger, follows
+                # it along the bar, and the tab is the one it is let go over.
+                def _down(e, i=i):
+                    _glass_bar.drop.down(i, e.x_root)
+
+                def _drag(e):
+                    _glass_bar.drop.move(e.x_root)
+
+                def _up(e, screens=list(bnav.screens), here=active_screen):
+                    chosen = _glass_bar.drop.up(e.x_root)
+                    if 0 <= chosen < len(screens) and screens[chosen] is not here:
+                        self.render_screen(screens[chosen])
+
+                for w in (lbl, icon_canvas, col, indicator):
+                    w.bind('<ButtonPress-1>', _down)
+                    w.bind('<B1-Motion>', _drag)
+                    w.bind('<ButtonRelease-1>', _up)
+                continue
             for w in (lbl, icon_canvas, col, indicator):
                 w.bind('<Button-1>', lambda e=None, s=screen: self.render_screen(s))
+        if _glass_bar is not None:
+            from .features import glass as _glass_feature
+            _glass_feature.Drop(_glass_bar, _drop_items, list(bnav.screens).index(active_screen),
+                                _floating_nav.pill_rgba(_look['pill']))
+            _glass_bar.redraw()
 
 
     def _render_mini_player(self, active_screen):
@@ -8193,8 +8601,8 @@ class AppPreview:
         cover.pack(side='left', padx=8, pady=8)
         txt = tk.Frame(bar, bg=bar_bg)
         txt.pack(side='left', fill='both', expand=True, padx=(2, 8))
-        tfont = ('Segoe UI', 11, 'bold') if os.name == 'nt' else ('Helvetica', 11, 'bold')
-        afont = ('Segoe UI', 9) if os.name == 'nt' else ('Helvetica', 9)
+        tfont = _app_font(11, 'bold')
+        afont = _app_font(9)
         title_lbl = tk.Label(txt, text="", bg=bar_bg, fg=text_fg, font=tfont, anchor='w')
         title_lbl.pack(fill='x', pady=(13, 0))
         artist_lbl = tk.Label(txt, text="", bg=bar_bg, fg=muted_fg, font=afont, anchor='w')
@@ -8254,6 +8662,38 @@ class AppPreview:
         _poll()
 
 
+    def _start_keyframes(self, comp):
+        """The component's @keyframes (keyframes_rules.py), played by the
+        motion layer as ApkpyMotion.keyframes() plays them in onCreate."""
+        if not global_keyframes or _motion.is_disabled(_motion_preset()):
+            return
+        kind = 'inputs' if comp.comp_type == 'input_field' else comp.comp_type
+        style = component_style(
+            global_styles, kind, comp.kwargs.get('comp_id'),
+            variant=comp.kwargs.get('variant'), viewport=_style_viewport)
+        animation = _keyframes_rules.animation_of(style)
+        if not animation or animation['name'] not in global_keyframes:
+            return
+        if _easing.parse(animation['curve']) is None:
+            return
+        tracks = _keyframes_rules.tracks(global_keyframes[animation['name']],
+                                         _keyframe_colour)
+        if tracks:
+            _motion_layer.play_keyframes(comp, animation, tracks,
+                                         _motion_behind, _motion_restyle)
+
+    def _render_expander_head(self, comp, parent_widget, bg_color):
+        """The title of an expander(), in the colour its box asks for or
+        the one that reads on it, as the phone's head is."""
+        own = component_style(global_styles, 'container', comp.owner.kwargs.get('comp_id'),
+                              include_body=False, viewport=_style_viewport)
+        ink = _get_style_fg(own) or _content_ink(
+            global_styles.get('__theme__', {}), own_bg=_get_style_bg(own),
+            screen_fg=_get_style_fg(getattr(self, '_screen_ink_style', None) or {}),
+            screen_bg=_get_style_bg(getattr(self, '_screen_ink_style', None) or {}),
+            parent_bg=self._ink_parent_bg(bg_color))['text']
+        _expander_feature.render_head(comp, parent_widget, bg_color, _tk_color(ink, '#1C1B1F'))
+
     def _render_comp(self, comp, parent_widget, is_flex, pack_side, bg_color):
         """Draw one component; with an `opacity` of its own, see-through.
 
@@ -8261,6 +8701,10 @@ class AppPreview:
         the component drew is mixed towards the colour behind it
         (features/alpha.py). An image fades its own picture.
         """
+        # Styles are read again before the first render: a disable() at the
+        # top of the file ran before them.
+        if comp.kwargs.get('_disabled'):
+            _wear_disabled(comp)
         opacity = 1.0
         if comp.comp_type != 'image':
             opacity = _parse_opacity(component_style(
@@ -8274,13 +8718,19 @@ class AppPreview:
         # set_state() draws the component again in the same place.
         comp._apkpy_render_args = (parent_widget, is_flex, pack_side, bg_color)
         self._render_comp_body(comp, parent_widget, is_flex, pack_side, bg_color)
+        if comp.kwargs.get('hero') and getattr(comp, 'widget', None) is not None:
+            _screen_motion_feature.note_hero(self, comp.kwargs["hero"], comp)
         try:
             made = [w for w in parent_widget.winfo_children() if w not in before]
         except Exception:
             made = []
         comp._apkpy_made = list(made)
+        # Its @keyframes, as onCreate starts them on the phone; not when
+        # set_state() or a colour of animate() only draws it again.
+        if not getattr(self, '_apkpy_rerendering', False):
+            self._start_keyframes(comp)
         if comp.comp_type in ('container', 'card') and callable(comp.kwargs.get('on_click')):
-            _bind_box_tap(made, comp.kwargs['on_click'])
+            _bind_box_tap(made, comp.kwargs['on_click'], _box_press_of(comp, bg_color))
         if comp.comp_type == 'container':
             _own = component_style(global_styles, 'container', comp.kwargs.get('comp_id'),
                                    include_body=False, viewport=_style_viewport)
@@ -8289,7 +8739,9 @@ class AppPreview:
                 _surface = next((w for top in made for w in [top] + list(top.winfo_children())
                                  if isinstance(w, tk.Canvas)), None)
                 _shimmer.attach(_surface, _own.get('shimmer'), _parse_radius(_own),
-                                empty=not comp.children)
+                                empty=not comp.children, preset=_motion_preset())
+        if comp.kwargs.get('_disabled'):
+            _deafen(made or [getattr(comp, 'widget', None)])
         if opacity >= 1.0:
             return
         if not made and getattr(comp, 'widget', None) is not None:
@@ -8322,7 +8774,11 @@ class AppPreview:
                 widget.destroy()
             except Exception:
                 pass
-        self._render_comp(comp, *args)
+        self._apkpy_rerendering = True
+        try:
+            self._render_comp(comp, *args)
+        finally:
+            self._apkpy_rerendering = False
         if after is not None and _widget_alive(after):
             for widget in comp._apkpy_made:
                 try:
@@ -8332,6 +8788,9 @@ class AppPreview:
                     pass
         if comp._apkpy_made:
             _queue_preview_relayout(comp._apkpy_made[0])
+        # Moved, turned or faded before it was drawn again: drawn where its
+        # values say, as the phone keeps a view's translation through it.
+        _motion_layer.after_render(comp, _motion_behind)
 
     def _render_comp_body(self, comp, parent_widget, is_flex, pack_side, bg_color):
         if comp.comp_type == 'button':
@@ -8344,6 +8803,8 @@ class AppPreview:
             self._render_container(comp, parent_widget, is_flex, pack_side, bg_color)
         elif comp.comp_type == 'card':
             self._render_container(comp, parent_widget, is_flex, pack_side, bg_color)
+        elif comp.comp_type == 'expander_head':
+            self._render_expander_head(comp, parent_widget, bg_color)
         elif comp.comp_type == 'pager':
             self._render_pager(comp, parent_widget, is_flex, pack_side, bg_color)
         elif comp.comp_type == 'chart':
@@ -8439,7 +8900,7 @@ class AppPreview:
                 try:
                     tip = tk.Label(
                         self.root, text=str(tip_text), bg='#2B2930', fg='#F5EFF7',
-                        font=('Segoe UI', 9) if os.name == 'nt' else ('Helvetica', 9),
+                        font=_app_font(9),
                         padx=10, pady=6, bd=0,
                     )
                     x = max(8, min(self.root.winfo_width() - tip.winfo_reqwidth() - 8,
@@ -8518,6 +8979,23 @@ class AppPreview:
         # not the colour at full strength: a black box where the phone shows
         # the screen through it.
         bg = _tk_color(_alpha.over(own_fill, parent_bg), parent_bg)
+        # glass: what is behind, blurred and bent (features/glass.py). Drawn
+        # on the panel canvas like a gradient, and painted under the widgets
+        # inside the same way.
+        from . import glass_rules as _glass_rules
+        own_glass = _glass_rules.parse(own_style)
+        glass_tint = None
+        if own_glass is not None and not gradient_value:
+            from .features import glass as _glass_feature
+            glass_tint = _glass_feature.tint_of(
+                own_style, global_styles.get('__theme__', {}), own_glass)
+            try:
+                _glass_parent_rgb = tuple(v >> 8 for v in parent_widget.winfo_rgb(parent_bg))
+            except Exception:
+                _glass_parent_rgb = (255, 255, 255)
+            bg = _glass_feature.surface_colour(glass_tint, _glass_parent_rgb)
+        else:
+            own_glass = None
         flex_dir = _get_flex_orientation(style)
         responsive_config = comp.kwargs.get('responsive') or {}
         if responsive_config:
@@ -8528,6 +9006,8 @@ class AppPreview:
                 flex_dir = responsive_config.get('tablet', responsive_config.get('mobile', 'column'))
             else:
                 flex_dir = responsive_config.get('mobile', 'column')
+        if isinstance(comp, ExpanderDef):
+            flex_dir = 'column'     # its title, then what opens
         is_flex = bool(responsive_config) or style.get('display', '').strip().lower() in ('flex', 'grid')
         pack_side = tk.LEFT if flex_dir == 'row' else tk.TOP
         child_styles = [
@@ -8541,7 +9021,8 @@ class AppPreview:
         bc = _get_style_border_color(style)
         bw = _parse_border_width(style)
         shadow_raw = str(style.get('box-shadow', '')).strip().lower()
-        has_shadow = bool(shadow_raw and shadow_raw != 'none')
+        # A shadow under glass is a grey stain through it: the phone drops it.
+        has_shadow = bool(shadow_raw and shadow_raw != 'none') and own_glass is None
         pad_t, pad_r, pad_b, pad_l = _parse_padding_tk(style)
 
         # ``flex-grow`` says "take what the siblings leave", and the phone
@@ -8630,7 +9111,7 @@ class AppPreview:
         # the content has to leave that room too, or its corner leaves the curve.
         panel_shadow_depth = 5 if has_shadow else 0
         panel_radii = _parse_radii(style)
-        if radius > 0 or gradient_value:
+        if radius > 0 or gradient_value or own_glass is not None:
             # Frames Tk não suportam cantos arredondados. Um Canvas desenha o
             # painel e aloja o frame de conteúdo, mantendo o layout declarativo.
             # The content is a rectangular Tk frame laid over the rounded
@@ -8699,10 +9180,15 @@ class AppPreview:
                             fill='#07070A', outline='#07070A', width=1,
                             tags='panel_shadow',
                         )
-                    edge = 0 if (gradient_value and radius <= 0 and not shadow_depth) else 1
+                    edge = 0 if (own_glass is not None or (
+                        gradient_value and radius <= 0 and not shadow_depth)) else 1
                     shape_box = (edge, edge, w - max(edge, shadow_depth),
                                  h - max(edge, shadow_depth))
-                    if gradient_value:
+                    glass_surface = c.__dict__.get('_apkpy_glass')
+                    if glass_surface is not None:
+                        glass_surface.draw(shape_box)
+                        c._apkpy_gradient_box = shape_box
+                    elif gradient_value:
                         # The colour under the gradient (CSS draws the image
                         # over background-color), then the gradient.
                         if own_fill and not _is_transparent(own_fill):
@@ -8798,6 +9284,14 @@ class AppPreview:
                     base_rgb = tuple(v >> 8 for v in c.winfo_rgb(under))
                     return _gradient_under.flatten(picture, base_rgb), x1, y1
                 _gradient_under.install(panel, inner_frame, _gradient_picture, bg)
+            elif own_glass is not None:
+                from .core.features import glass as _glass_phone
+                _glass_surface = _glass_feature.Surface(
+                    panel, inner_frame, own_glass, radius,
+                    glass_tint, parent_bg,
+                    border=(own_style.get('border-color') if bw > 0 else None),
+                    border_width=bw, press_mode=_glass_phone.press_mode(own_style))
+                _gradient_under.install(panel, inner_frame, _glass_surface.picture_at, bg)
             inner_frame.bind('<Configure>', _fit_panel, add='+')
             # ComponentDef.show()/hide() finds this callback while walking up
             # the Tk widget tree, including changes that emit no Configure.
@@ -9053,7 +9547,9 @@ class AppPreview:
             content_parent._apkpy_align_items = str(
                 style.get('align-items', '')).strip().lower()
             for index, child in enumerate(comp.children):
-                if index and gap:
+                if index and gap and not (
+                        pack_side != tk.LEFT
+                        and _rows_touch(comp.children[index - 1].comp_type, child.comp_type)):
                     spacer = tk.Frame(content_parent, bg=bg)
                     if pack_side == tk.LEFT:
                         spacer.configure(width=gap)
@@ -9083,6 +9579,12 @@ class AppPreview:
                 panel.configure(height=max(1, inner_frame.winfo_reqheight() + inset * 2)),
                 panel.event_generate('<Configure>'),
             ))
+        if panel is None and not comp.children and target_width \
+                and target_width < viewport_width:
+            # An empty box of a fixed width has nothing inside to measure
+            # either: it was 1px wide here and layout_width wide on the phone.
+            tk.Frame(content_parent, bg=bg, height=0,
+                     width=max(1, target_width - pad_l - pad_r)).pack(side=tk.TOP)
         if min_height:
             min_spacer = tk.Frame(content_parent, bg=bg, width=0, height=0)
             if pack_side == tk.LEFT:
@@ -9274,14 +9776,12 @@ class AppPreview:
                         }
                     self.render_screen(
                         comp.nav_target,
-                        transition=getattr(comp, 'nav_transition', None),
+                        transition=_nav_kind(getattr(comp, 'nav_transition', None)),
                     )
 
             canvas.bind('<ButtonPress-1>', _on_press)
             canvas.bind('<ButtonRelease-1>', _on_release)
 
-        _animate_widget(_app.root, None, style, canvas=canvas,
-                        fill_color=fill_color, text_color=fg)
 
 
     @property
@@ -9381,7 +9881,9 @@ class AppPreview:
 
         # Se há animação de margin-top, começa do offset do @keyframes
         anim_name = style.get('animation-name')
-        frames    = global_keyframes.get(anim_name, {}) if anim_name else {}
+        # Since 1.16 a keyframe moves the component's picture
+        # (motion_layer.play_keyframes): it sits where its margins say.
+        frames    = {}
         from_mt   = _parse_anim_val(frames.get('from', {}).get('margin-top', mt), mt)
         spacer_h  = int(from_mt) if frames else mt
 
@@ -9413,7 +9915,6 @@ class AppPreview:
                 _shape_label(lbl, own, own_gradient)
             if getattr(comp, '_initial_value', None) is not None:
                 comp.set_value(comp._initial_value)
-            _animate_widget(_app.root, lbl, style, text_color=fg)
         else:
             # Modo normal: spacer animado acima do label. Only an animated
             # margin-top needs a frame of its own; a still one is the label's
@@ -9464,11 +9965,6 @@ class AppPreview:
             if getattr(comp, '_initial_value', None) is not None:
                 comp.set_value(comp._initial_value)
 
-            _animate_widget(
-                _app.root, lbl, style,
-                spacer=spacer if frames else None,
-                text_color=fg,
-            )
 
     def _draw_material_button(self, text, bg, fg, radius, command, nav_target, comp=None,
                                border_color=None, border_width=0, pressed_color=None,
@@ -9479,8 +9975,9 @@ class AppPreview:
                                text_align=None, letter_spacing=None,
                                line_height=None, icon_color=None,
                                css_width=None, css_height=None, grow=False,
-                               material_inset=False, icon_size=20):
-        """Botão Material Design: cinza claro, texto uppercase, flat.
+                               material_inset=False, icon_size=20,
+                               touch_band=False):
+        """Botão Material 3: em pílula, com o texto como foi escrito.
 
         ``css_width``/``css_height`` are the stylesheet's size in Preview
         pixels. They were never passed here, so a 76x76 ring came out as a
@@ -9503,7 +10000,7 @@ class AppPreview:
         outline_w  = border_width if border_width > 0 else (1 if outline_c else 0)
         display    = apply_text_transform(text, text_transform)
         mt, mr, mb, ml = margin
-        btn_font   = font if font else ("Segoe UI" if os.name == 'nt' else "Helvetica", 11, "bold")
+        btn_font   = font if font else _app_font(11, 'bold')
         is_flex    = pack_side is not None
 
         pad_t, pad_r, pad_b, pad_l = padding or (0, 0, 0, 0)
@@ -9523,15 +10020,13 @@ class AppPreview:
             _font_px = abs(int(btn_font[1]))
         except (TypeError, ValueError, IndexError):
             _font_px = 11
-        # Material tracks button labels at roughly 0.089em and ApkPy has always
-        # measured them that way. CSS letter-spacing *replaces* that number
-        # instead of adding to it, so `letter-spacing: 0` gives the tight chip
-        # Android gives -- and leaving it unset changes nothing.
+        # Material 3 tracks a button's label at 0.1sp. CSS letter-spacing
+        # *replaces* that number instead of adding to it.
         _raw_spacing = str(letter_spacing or '').strip().lower()
         if _raw_spacing and _raw_spacing != 'normal':
             _tracking = letter_spacing_px(_raw_spacing, _font_px)
         else:
-            _tracking = max(1.0, _line_height * 0.075)
+            _tracking = 0.1
         _line_box = _line_height + line_spacing_extra(
             line_height, _font_px, natural=_line_height,
         )
@@ -9547,10 +10042,13 @@ class AppPreview:
         # the stylesheet fixed is the whole box, and the gap cut a 76px ring.
         _v_gap = 2
         if material_inset:
-            # Material's own Button: a 36dp fill, 6dp clear above and below
+            # Material 3's Button: a 40dp fill, 4dp clear above and below
             # (the canvas is a pixel taller each side than the fill it draws).
-            _bh_px = max(38, int(_line_box) + 10)
-            _v_gap = 5
+            _bh_px = max(42, int(_line_box) + 14)
+            _v_gap = 3
+        elif touch_band:
+            # A variant: the same 48dp the plain button takes up.
+            _v_gap = 3
         if css_height:
             _bh_px = css_height
             _v_gap = 0
@@ -9561,7 +10059,7 @@ class AppPreview:
                 caption, _measure_text, _tracking,
             )
             icon_w = icon_size + 8 if icon and caption else (icon_size if icon else 0)
-            horizontal_padding = pad_l + pad_r if side_padding_set else 36
+            horizontal_padding = pad_l + pad_r if side_padding_set else 48
             # Rounded up, with a pixel to spare: _content_layout wraps at
             # the canvas width minus the same padding, and a label 0.4px
             # over it broke "Music" into "Musi" / "c".
@@ -9622,7 +10120,7 @@ class AppPreview:
         def _content_layout(w):
             label = "" if compact and icon else _disp()
             icon_w = icon_size + 6 if icon and label else 0
-            horizontal_padding = pad_l + pad_r if side_padding_set else 36
+            horizontal_padding = pad_l + pad_r if side_padding_set else 48
             text_limit = max(1, w - horizontal_padding - icon_w)
             lines = (
                 _wrap_material_button_text(
@@ -9631,7 +10129,7 @@ class AppPreview:
                 if label else ['']
             )
             if material_inset and not css_height:
-                desired_height = max(38, int(_line_box * max(1, len(lines))) + 10)
+                desired_height = max(42, int(_line_box * max(1, len(lines))) + 14)
             else:
                 desired_height = css_height or _material_button_height(
                     _line_box * max(1, len(lines)), padding=padding,
@@ -9649,8 +10147,8 @@ class AppPreview:
         def _shown_colour():
             lit = getattr(comp, '_dynamic_icon_color', None) if comp is not None else None
             return lit or icon_color or text_color
-        _edge_l = pad_l if side_padding_set else 16
-        _edge_r = pad_r if side_padding_set else 16
+        _edge_l = pad_l if side_padding_set else 24
+        _edge_r = pad_r if side_padding_set else 24
 
         def _draw_content(w, h, lines=None):
             label = "" if compact and icon else _disp()
@@ -9830,11 +10328,19 @@ class AppPreview:
         def _on_press(event):
             if _press_mode == 'none':
                 return
+            if bg and _is_transparent(bg):
+                # A clear button in a glass that answers a finger: the glass
+                # shows the press (ApkpyGlass.quietClear on the phone).
+                from .features import glass as _glass_feature
+                _held_glass = _glass_feature._surface_of(canvas)
+                if _held_glass is not None and _held_glass.press_mode != 2:
+                    return
             _tint_to(p_color)
-            if _press_mode == 'scale':
+            if _press_mode == 'scale' and not _motion.is_disabled(_motion_preset()):
                 try:
                     w, h = canvas.winfo_width(), canvas.winfo_height()
-                    canvas.scale('all', w / 2.0, h / 2.0, 0.97, 0.97)
+                    canvas.scale('all', w / 2.0, h / 2.0,
+                                 _state_rules.PRESS_SCALE, _state_rules.PRESS_SCALE)
                 except Exception:
                     pass
 
@@ -9854,7 +10360,7 @@ class AppPreview:
                     nav_target._params = {k: str(v) for k, v in nav_data.items()}
                 self.render_screen(
                     nav_target,
-                    transition=getattr(comp, 'nav_transition', None)
+                    transition=_nav_kind(getattr(comp, 'nav_transition', None))
                     if comp is not None else None,
                 )
 
@@ -9890,7 +10396,7 @@ class AppPreview:
         text       = _material_button_text(comp.kwargs.get('text', ''), icon, variant)
         comp_id    = comp.kwargs.get('comp_id')
         # Fundir body + estilos específicos do componente
-        style      = _merge_with_body(comp_id, 'button', variant)
+        style      = _merge_with_body(comp_id, 'button', variant, row_variant=_auto_state(comp))
         body_style = _get_body_style()
         bg         = _get_style_bg(style)
         fg         = _get_style_fg(style) or _get_style_fg(body_style)
@@ -9902,9 +10408,8 @@ class AppPreview:
         material_inset = False
         if not bg and variant is None and not _is_icon_button(comp):
             # A button that names no colour is Material's own Button on the
-            # phone: filled with the primary, on_primary text at 14sp, 4dp
-            # corners, and a 36dp fill inside its 48dp touch target. The
-            # Previewer drew it grey (#E0E0E0), dark 11px text, 46px tall.
+            # phone: filled with the primary, on_primary text at 14sp, a pill,
+            # and a 40dp fill inside its 48dp touch target.
             _tokens = global_styles.get('__theme__', {}) or {}
             bg = _tokens.get('primary') or '#6750A4'
             fg = fg or _tokens.get('on_primary') or '#FFFFFF'
@@ -9921,7 +10426,7 @@ class AppPreview:
         pressed_bg = _get_style_pressed_color(style)
         radius     = _parse_radius(style)
         if material_inset and 'border-radius' not in style:
-            radius = 4
+            radius = 999
         bc         = _get_style_border_color(style)
         bw         = _parse_border_width(style)
         margins    = _parse_margin(style)
@@ -9937,10 +10442,19 @@ class AppPreview:
         # stylesheet says otherwise -- not only one without a colour of its
         # own: a styled "Top up" was regular here and medium on the phone.
         # Tk has normal and bold; bold is the nearer.
+        # A typeface of the app's own has the medium itself.
         font       = _build_tk_font(
-            dict(style, **{'font-weight': style.get('font-weight') or 'bold'}),
+            dict(style, **{'font-weight': style.get('font-weight') or (
+                '500' if _preview_fonts.lookup(style.get('font-family') or _app_family())
+                else 'bold')}),
             default_size=14)
         css_width, css_height = _button_css_size(style)
+        _themed = bool(global_styles.get('__theme__'))
+        touch_band = _button_touch_band(variant, style, _themed)
+        if min_height and variant != 'icon' and (variant is not None or _themed):
+            # The phone's minHeight is the fill of a button with a background
+            # of its own, and the canvas draws its fill a pixel in from each edge.
+            min_height += 2
         user_cmd   = comp.kwargs.get('command')
         nav_target = comp.nav_target
         nav_data   = comp.nav_data
@@ -9964,16 +10478,16 @@ class AppPreview:
                 min_height=min_height,
                 css_width=css_width, css_height=css_height,
                 grow=_number(style.get('flex-grow')) > 0,
-                material_inset=material_inset,
+                material_inset=material_inset, touch_band=touch_band,
                 icon_size=int(_length_px(style.get('icon-size'), 20)),
             )
             fill_color = bg if bg else '#e0e0e0'
-            _animate_widget(_app.root, None, style, canvas=canvas,
-                            fill_color=fill_color, text_color=fg)
         else:
             # Modo normal: spacer animado acima do botão
             anim_name = style.get('animation-name')
-            frames    = global_keyframes.get(anim_name, {}) if anim_name else {}
+            # Since 1.16 a keyframe moves the component's picture
+            # (motion_layer.play_keyframes): it sits where its margins say.
+            frames    = {}
             mt = margins[0]
             from_mt   = _parse_anim_val(frames.get('from', {}).get('margin-top', mt), mt)
             spacer_h  = int(from_mt) if frames else mt
@@ -9996,29 +10510,24 @@ class AppPreview:
                 padding=padding, side_padding_set=side_padding_set,
                 min_height=min_height,
                 css_width=css_width, css_height=css_height,
-                material_inset=material_inset,
+                material_inset=material_inset, touch_band=touch_band,
                 icon_size=int(_length_px(style.get('icon-size'), 20)),
             )
 
             fill_color = bg if bg else '#e0e0e0'
-            _animate_widget(
-                _app.root, None, style,
-                spacer=spacer if frames else None,
-                canvas=canvas,
-                fill_color=fill_color,
-                text_color=fg,
-            )
 
     def _render_input(self, comp, parent_widget, is_flex, pack_side, bg_color):
         """Resolve estilos no momento do render e delega ao add_input."""
         comp_id = comp.kwargs.get('comp_id')
         # Fundir body + estilos específicos do componente
-        style   = _merge_with_body(comp_id, 'inputs')
+        style   = _merge_with_body(comp_id, 'inputs', row_variant=_auto_state(comp))
         margin  = _parse_margin(style)
 
         # Se há animação de margin-top, criar spacer animado acima do input
         anim_name = style.get('animation-name')
-        frames    = global_keyframes.get(anim_name, {}) if anim_name else {}
+        # Since 1.16 a keyframe moves the component's picture
+        # (motion_layer.play_keyframes): it sits where its margins say.
+        frames    = {}
         mt        = margin[0]
         from_mt   = _parse_anim_val(frames.get('from', {}).get('margin-top', mt), mt)
         spacer_h  = int(from_mt) if frames else mt
@@ -10060,10 +10569,6 @@ class AppPreview:
         _watch_choice_change(comp)
 
         # Animação de margem (o widget de input em si não tem fg, usa‑se um label “fantasma”)
-        _animate_widget(
-            _app.root, None, style,
-            spacer=spacer if frames else None,
-        )
 
     def _render_image_legacy(self, comp, parent_widget, is_flex, pack_side, bg_color):
         """Renderiza um componente de imagem no preview Tkinter."""
@@ -10286,7 +10791,7 @@ class AppPreview:
         """Render advanced images with cache, fallbacks and Android-like effects."""
         src = comp.kwargs.get('src', '')
         comp_id = comp.kwargs.get('comp_id')
-        style = _merge_with_body(comp_id, 'image')
+        style = _merge_with_body(comp_id, 'image', row_variant=_auto_state(comp))
         is_avatar = bool(comp.kwargs.get('avatar'))
         avatar_size = int(comp.kwargs.get('avatar_size') or 48)
         ratio = comp.kwargs.get('aspect_ratio')
@@ -10513,15 +11018,24 @@ class AppPreview:
                 except (TypeError, ValueError):
                     bg_rgb = (0, 0, 0)
                 background = Image.new('RGBA', img.size, (*bg_rgb, 255))
+                # The visibility moment and the curve the phone uses
+                # (activity_java/device.py), by the clock, not by frames.
+                import time
+                fade_ms = _motion.duration('visibility', _motion_preset())
+                started = time.perf_counter()
 
-                def _step(index):
+                def _step():
                     if fade_token != state['fade']:
                         return
-                    _paint(Image.blend(background, img, index / 8.0))
-                    if index < 8:
-                        canvas.after(22, lambda: _step(index + 1))
+                    done = min(1.0, (time.perf_counter() - started) * 1000.0 / fade_ms)
+                    _paint(Image.blend(background, img, _motion.ease(done)))
+                    if done < 1.0:
+                        canvas.after(16, _step)
 
-                _step(1)
+                if fade_ms > 0:
+                    _step()
+                else:
+                    _paint(img)
             else:
                 _paint(img)
 
@@ -10899,8 +11413,7 @@ class AppPreview:
                         f"{duration // 60}:{duration % 60:02d}"
                     ),
                     fill=text_color, anchor='w',
-                    font=('Segoe UI', 10) if os.name == 'nt'
-                    else ('Helvetica', 10),
+                    font=_app_font(10),
                 )
                 _draw_material_icon(
                     canvas, 'settings', width - 22, time_y,
@@ -11759,6 +12272,10 @@ class AppPreview:
         def _tick():
             if not state['running']:
                 return
+            # Theme(motion="none"): the placeholder stands still.
+            if _motion.is_disabled(_motion_preset()):
+                _draw()
+                return
             state['phase'] += 1
             _draw()
             state['after'] = canvas.after(55, _tick)
@@ -11834,7 +12351,7 @@ class AppPreview:
         tk.Label(
             panel, text=comp.kwargs.get('title', ''), bg=panel_bg, fg=fg,
             anchor='center', justify='center',
-            font=('Segoe UI', 18, 'bold') if os.name == 'nt' else ('Helvetica', 18, 'bold'),
+            font=_app_font(18, 'bold'),
             wraplength=wrap,
         ).pack(fill='x', padx=(pad_l, pad_r), pady=(0, 8))
         message = str(comp.kwargs.get('message', '') or '')
@@ -11842,7 +12359,7 @@ class AppPreview:
             tk.Label(
                 panel, text=message, bg=panel_bg, fg=secondary,
                 anchor='center', justify='center',
-                font=('Segoe UI', 11) if os.name == 'nt' else ('Helvetica', 11),
+                font=_app_font(11),
                 wraplength=wrap,
             ).pack(fill='x', padx=(pad_l, pad_r), pady=(0, 18))
 
@@ -12022,8 +12539,8 @@ class AppPreview:
         canvas.bind('<MouseWheel>', _on_scroll)
         inner.bind('<MouseWheel>', _on_scroll)
 
-        title_font = ('Segoe UI', 12) if os.name == 'nt' else ('Helvetica', 12)
-        sub_font   = ('Segoe UI', 10) if os.name == 'nt' else ('Helvetica', 10)
+        title_font = _app_font(12)
+        sub_font   = _app_font(10)
 
         def _bind_scroll(widget):
             widget.bind('<MouseWheel>', _on_scroll)
@@ -12127,7 +12644,7 @@ class AppPreview:
         radius_match = re.search(r'([0-9.]+)', str(own.get('border-radius', '')))
         font_match = re.search(r'([0-9.]+)', str(own.get('font-size', '')))
         label_size = int(float(font_match.group(1))) if font_match else rules.LABEL_SIZE
-        family = 'Segoe UI' if os.name == 'nt' else 'Helvetica'
+        family = _app_font(10)[0]
         label_font = (family, -label_size)
         bg = _tk_color(bg_color, '#FFFFFF')
 
@@ -12158,6 +12675,67 @@ class AppPreview:
             return rules.items_from(comp.kwargs.get('items') or [],
                                     comp.kwargs.get('x', 'label'), comp.kwargs.get('y', 'value'))
 
+        # Values that move (chart_rules.grow), as ApkpyChart does: what is on
+        # screen, where it set off from, and how far it has gone. A chart drawn
+        # again by set_state() keeps them; one that opens grows from nothing.
+        grow = getattr(comp, '_chart_grow', None)
+        fresh = grow is None or not getattr(self, '_apkpy_rerendering', False)
+        if fresh:
+            grow = {'bars': [], 'arcs': [], 'ring': 0.0, 'from_bars': [], 'from_arcs': [],
+                    'from_ring': 0.0, 'f': 1.0, 'track': None, 'pending': False}
+            comp._chart_grow = grow
+
+        def _grow_start():
+            grow['from_bars'] = list(grow['bars'])
+            grow['from_arcs'] = list(grow['arcs'])
+            grow['from_ring'] = grow['ring']
+            if grow['track'] is not None:
+                try:
+                    _motion_layer.clock_for(canvas.winfo_toplevel()).stop(grow['track'])
+                except tk.TclError:
+                    pass
+                grow['track'] = None
+            if _motion.duration(rules.GROW_MOMENT, _motion_preset()) <= 0:
+                grow['f'] = 1.0
+                return
+            grow['f'] = 0.0
+            try:
+                laid_out = canvas.winfo_width() > 2
+            except tk.TclError:
+                laid_out = False
+            if laid_out:
+                _grow_run()
+            else:
+                # The first draw starts it, so a screen that opens with a
+                # chart sees all of it grow.
+                grow['pending'] = True
+
+        def _grow_run():
+            grow['pending'] = False
+
+            def _apply(values):
+                grow['f'] = values['f']
+                redraw = getattr(comp, '_chart_redraw', None)
+                if redraw is not None:
+                    redraw()
+
+            def _done():
+                grow['track'] = None
+
+            track = _motion_layer.Track(
+                {'f': 0.0}, {'f': 1.0}, _motion.duration(rules.GROW_MOMENT, _motion_preset()),
+                curve=rules.GROW_CURVE, apply=_apply, done=_done)
+            try:
+                grow['track'] = _motion_layer.clock_for(canvas.winfo_toplevel()).add(track)
+            except tk.TclError:
+                grow['f'] = 1.0
+
+        def _shown_ring():
+            """The ring's or the bar's share, on its way to the new one."""
+            target = rules.ring_fraction(comp.kwargs.get('value', 0), comp.kwargs.get('max', 100))
+            grow['ring'] = grow['from_ring'] + (target - grow['from_ring']) * grow['f']
+            return grow['ring']
+
         def _draw(_event=None):
             try:
                 width = canvas.winfo_width()
@@ -12165,12 +12743,16 @@ class AppPreview:
                 return
             if width <= 2:
                 return
+            if grow['pending']:
+                grow['pending'] = False
+                canvas.after_idle(_grow_run)
             items = _items()
             legend_h = rules.legend_height(items) if kind == 'donut' else 0
             total_h = draw_h + legend_h
             if int(float(canvas.cget('height'))) != total_h:
                 canvas.configure(height=total_h)
-            S = 3
+            # 2x while the numbers move (a frame every 16 ms), 3x at rest.
+            S = 2 if grow['f'] < 1.0 else 3
             image = Image.new('RGBA', (width * S, draw_h * S), _rgba(bg))
             pen = ImageDraw.Draw(image)
             canvas.delete('all')
@@ -12189,19 +12771,27 @@ class AppPreview:
                              fill=_rgba(colors['grid']), width=S)
                     texts.append((left - 6, y, rules.format_number(k * step), 'e', colors['label']))
                 series = _rgba(colors['series'])
+                shown = rules.grow(grow['from_bars'], rules.fractions(values, scale_top), grow['f'])
+                grow['bars'] = shown
                 if kind == 'bar':
                     corner = float(radius_match.group(1)) if radius_match else rules.BAR_RADIUS
                     for position, ((x0, y0, x1, y1), item) in enumerate(zip(
-                            rules.bar_rects(values, left, top, plot_w, plot_h, scale_top), items)):
+                            rules.bar_rects(values, left, top, plot_w, plot_h, scale_top, shown),
+                            items)):
                         r = min(corner, (x1 - x0) / 2.0, max(0.0, y1 - y0) / 2.0)
+                        # Pillow's two-cornered rounded_rectangle raises "x1 must be
+                        # greater than or equal to x0" once the corners meet: twelve
+                        # bars under border-radius: 24px drew no chart at all.
+                        r_px = max(0.0, min(r * S, ((x1 - x0) * S - 2) / 2.0,
+                                            ((y1 - y0) * S - 2) / 2.0))
                         if y1 - y0 >= 0.5:
-                            pen.rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], radius=r * S,
+                            pen.rounded_rectangle([x0 * S, y0 * S, x1 * S, y1 * S], radius=r_px,
                                                   fill=_rgba(item[2] or colors['series']),
                                                   corners=(True, True, False, False))
                         hits.append(('rect', (x0, top, x1, y1), position))
                 else:
-                    points = rules.line_points(values, left, top, plot_w, plot_h, scale_top)
-                    line_w = float(stroke_match.group(1)) if stroke_match else rules.LINE_WIDTH
+                    points = rules.line_points(values, left, top, plot_w, plot_h, scale_top, shown)
+                    line_w =float(stroke_match.group(1)) if stroke_match else rules.LINE_WIDTH
                     if comp.kwargs.get('fill') and len(points) > 1:
                         area = [(x * S, y * S) for x, y in points]
                         area += [(points[-1][0] * S, (top + plot_h) * S),
@@ -12235,8 +12825,10 @@ class AppPreview:
                 cx, cy = width / 2.0, draw_h / 2.0
                 box = [(cx - size / 2.0) * S, (cy - size / 2.0) * S,
                        (cx + size / 2.0) * S, (cy + size / 2.0) * S]
-                arcs = rules.slices([value for _l, value, _c in items])
-                if not any(sweep for _start, sweep in arcs):
+                goal = rules.slices([value for _l, value, _c in items])
+                arcs = rules.grow_arcs(grow['from_arcs'], goal, grow['f'])
+                grow['arcs'] = arcs
+                if not any(sweep for _start, sweep in goal):
                     pen.ellipse(box, outline=_rgba(colors['track']), width=int(thickness * S))
                 for index, ((start, sweep), item) in enumerate(zip(arcs, items)):
                     if sweep <= 0:
@@ -12247,7 +12839,7 @@ class AppPreview:
                 if comp.kwargs.get('center') is not None:
                     texts.append((cx, cy, str(comp.kwargs.get('center')), 'center', colors['center'], True))
             elif kind == 'progress':
-                fraction = rules.ring_fraction(comp.kwargs.get('value', 0), comp.kwargs.get('max', 100))
+                fraction = _shown_ring()
                 radius, filled = rules.progress_bar(
                     fraction, width, draw_h,
                     float(radius_match.group(1)) if radius_match else None)
@@ -12263,7 +12855,7 @@ class AppPreview:
                 box = [(cx - size / 2.0) * S, (cy - size / 2.0) * S,
                        (cx + size / 2.0) * S, (cy + size / 2.0) * S]
                 pen.ellipse(box, outline=_rgba(colors['track']), width=int(thickness * S))
-                fraction = rules.ring_fraction(comp.kwargs.get('value', 0), comp.kwargs.get('max', 100))
+                fraction = _shown_ring()
                 if fraction > 0:
                     series = _rgba(colors['series'])
                     pen.arc(box, -90, -90 + fraction * 360.0, fill=series, width=int(thickness * S))
@@ -12275,9 +12867,10 @@ class AppPreview:
                         ey = cy + mid * _math.sin(_math.radians(angle))
                         rr = thickness / 2.0 * S
                         pen.ellipse([ex * S - rr, ey * S - rr, ex * S + rr, ey * S + rr], fill=series)
-                texts.append((cx, cy, rules.ring_center_text(
-                    comp.kwargs.get('value', 0), comp.kwargs.get('max', 100),
-                    comp.kwargs.get('center')), 'center', colors['center'], True))
+                # The percentage counts with the ring, as Math.round(fraction)
+                # does on the phone.
+                texts.append((cx, cy, rules.ring_center_text(fraction, 1.0, comp.kwargs.get('center')),
+                              'center', colors['center'], True))
             small = image.resize((width, draw_h), Image.LANCZOS)
             photo = ImageTk.PhotoImage(small, master=canvas)
             canvas._apkpy_chart_photo = photo
@@ -12328,6 +12921,9 @@ class AppPreview:
         if comp.kwargs.get('on_click'):
             canvas.configure(cursor='hand2')
         comp._chart_redraw = _draw
+        comp._chart_grow_start = _grow_start
+        if fresh:
+            _grow_start()
 
 
     def _render_pager(self, comp, parent_widget, is_flex, pack_side, bg_color):
@@ -12370,7 +12966,8 @@ class AppPreview:
         strip.pack_propagate(False)
         strip.grid_propagate(False)
         cells = []
-        font = _build_tk_font({'font-size': '14px', 'font-weight': 'bold'}, default_size=11)
+        font = _build_tk_font({'font-size': '14px', 'font-weight': (
+            '500' if _preview_fonts.lookup(_app_family()) else 'bold')}, default_size=11)
         for index, tab_comp in enumerate(tabs):
             strip.grid_columnconfigure(index, weight=1, uniform='apkpy_tab')
             cell = tk.Canvas(strip, height=bar_h, bg=strip_bg, highlightthickness=0,
@@ -12405,8 +13002,7 @@ class AppPreview:
                 cell.delete('all')
                 width = max(1, cell.winfo_width())
                 colour = active if index == nearest else inactive
-                text = apply_text_transform(str(tab_comp.kwargs.get('text') or ''), caps,
-                                            default='uppercase')
+                text = apply_text_transform(str(tab_comp.kwargs.get('text') or ''), caps)
                 icon = tab_comp.kwargs.get('icon')
                 if icon and text:
                     _draw_material_icon(cell, icon, width / 2, bar_h / 2 - 11, colour, size=24)
@@ -12753,8 +13349,7 @@ class AppPreview:
             )
             canvas.create_text(
                 AVATAR_SIZE / 2.0, AVATAR_SIZE / 2.0, text=text, fill=ink,
-                font=('Segoe UI', 12, 'bold') if os.name == 'nt'
-                else ('Helvetica', 12, 'bold'),
+                font=_app_font(12, 'bold'),
             )
             return True
 
@@ -12845,14 +13440,12 @@ class AppPreview:
                 # sat that much further in than on the phone.
                 title = tk.Label(
                     text_box, bg=item_bg, fg=title_fg, anchor='w', bd=0, padx=0,
-                    font=('Segoe UI', 11, 'bold') if os.name == 'nt'
-                    else ('Helvetica', 11, 'bold'),
+                    font=_app_font(11, 'bold'),
                 )
                 title.pack(fill='x')
                 subtitle = tk.Label(
                     text_box, bg=item_bg, fg=subtitle_fg, anchor='w', bd=0, padx=0,
-                    font=('Segoe UI', 9) if os.name == 'nt'
-                    else ('Helvetica', 9),
+                    font=_app_font(9),
                 )
                 subtitle.pack(fill='x', pady=(3, 0))
                 # An empty Label still occupies a line. A row that does not
@@ -12884,8 +13477,7 @@ class AppPreview:
                             or theme.get('primary', '#6750A4'), item_bg),
                         subtitle_fg,
                     )
-                _badge_font = (('Segoe UI', 8, 'bold') if os.name == 'nt'
-                               else ('Helvetica', 8, 'bold'))
+                _badge_font = (_app_font(8, 'bold'))
                 if badge_end:
                     # A conversation row: the time level with the name and
                     # the unread count under it, both at the end.
@@ -12894,8 +13486,7 @@ class AppPreview:
                                sticky='ne', padx=(8, 14), pady=(12, 10))
                     meta = tk.Label(
                         trail, bg=item_bg, fg=meta_fg, anchor='e',
-                        font=('Segoe UI', 9) if os.name == 'nt'
-                        else ('Helvetica', 9),
+                        font=_app_font(9),
                     )
                     meta.pack(anchor='e')
                     badge = _PillBadge(trail, item_bg, badge_bg, badge_fg,
@@ -12908,8 +13499,7 @@ class AppPreview:
                     stack.append((badge, {'anchor': 'w', 'pady': (4, 0)}))
                     meta = tk.Label(
                         cell, bg=item_bg, fg=meta_fg, anchor='e',
-                        font=('Segoe UI', 9, 'bold') if os.name == 'nt'
-                        else ('Helvetica', 9, 'bold'),
+                        font=_app_font(9, 'bold'),
                     )
                     meta.grid(
                         row=0, column=content_column + 1, rowspan=2,
@@ -12933,14 +13523,12 @@ class AppPreview:
                     avatar.pack(anchor='w', padx=9, pady=(9, 0))
                 title = tk.Label(
                     cell, bg=item_bg, fg=title_fg, anchor='w',
-                    font=('Segoe UI', 10, 'bold') if os.name == 'nt'
-                    else ('Helvetica', 10, 'bold'),
+                    font=_app_font(10, 'bold'),
                 )
                 title.pack(fill='x', padx=9, pady=(7, 0))
                 subtitle = tk.Label(
                     cell, bg=item_bg, fg=subtitle_fg, anchor='w',
-                    font=('Segoe UI', 8) if os.name == 'nt'
-                    else ('Helvetica', 8),
+                    font=_app_font(8),
                 )
                 subtitle.pack(fill='x', padx=9, pady=(2, 0))
                 _wrap_row_text(cell, title, title_lines)
@@ -12965,14 +13553,12 @@ class AppPreview:
                 footer.pack(fill='x', padx=9, pady=(5, 7))
                 badge = _PillBadge(
                     footer, item_bg, badge_bg, badge_fg,
-                    ('Segoe UI', 7, 'bold') if os.name == 'nt'
-                    else ('Helvetica', 7, 'bold'), pad_x=5,
+                    _app_font(7, 'bold'), pad_x=5,
                 )
                 badge.pack(side='left')
                 meta = tk.Label(
                     footer, bg=item_bg, fg=meta_fg, anchor='e',
-                    font=('Segoe UI', 8, 'bold') if os.name == 'nt'
-                    else ('Helvetica', 8, 'bold'),
+                    font=_app_font(8, 'bold'),
                 )
                 meta.pack(side='right')
 
@@ -13210,16 +13796,26 @@ class AppPreview:
                     slot['avatar'].pack_forget()
             image_src = _format(template.get('image', ''), item)
             if image_src and slot['thumb'] is not None:
+                if mode == 'list':
+                    slot['thumb'].grid()
+                elif not slot['thumb'].winfo_manager():
+                    above = slot['frame'].pack_slaves()
+                    slot['thumb'].pack(fill='x', **({'before': above[0]} if above else {}))
                 self._load_thumb(slot['thumb'], image_src, slot['image_size'])
             elif slot['thumb'] is not None:
                 slot['thumb']._thumb_request = int(
                     getattr(slot['thumb'], '_thumb_request', 0)
                 ) + 1
                 slot['thumb'].delete('all')
-                slot['thumb'].create_rectangle(
-                    0, 0, slot['image_size'], slot['image_size'],
-                    fill='#1E293B', outline='',
-                )
+                # No picture, no box: the phone makes the ImageView GONE.
+                if mode == 'list':
+                    slot['thumb'].grid_remove()
+                else:
+                    slot['thumb'].pack_forget()
+            if (mode == 'list' and slot['thumb'] is not None and slot['avatar'] is None
+                    and slot.get('text_box') is not None):
+                # The picture's own margin was what spaced the text from the edge.
+                slot['text_box'].grid_configure(padx=(0 if image_src else 10, 0))
 
         measure_state = {'queued': False}
 
@@ -13475,8 +14071,7 @@ class AppPreview:
 
         status = tk.Label(
             outer, text='', bg=collection_bg, fg=meta_fg,
-            font=('Segoe UI', 9, 'bold') if os.name == 'nt'
-            else ('Helvetica', 9, 'bold'),
+            font=_app_font(9, 'bold'),
             padx=10, pady=5,
         )
 
@@ -13501,7 +14096,7 @@ class AppPreview:
             else:
                 _hide_status()
 
-        def _feed_update(operation, values):
+        def _feed_apply(operation, values):
             if operation == 'append':
                 top = max(0.0, canvas.canvasy(0))
                 state['items'].extend(list(values or []))
@@ -13583,6 +14178,42 @@ class AppPreview:
                         self._app_bar_scroll_update(0)
             canvas.after_idle(_maybe_request_end)
 
+        def _rows_on_screen():
+            found = []
+            for pooled in pool:
+                data_row = pooled.get('data_row')
+                if data_row is None:
+                    continue
+                if columns == 1:
+                    found.append((data_row, pooled['row']))
+                    continue
+                for column, slot in enumerate(pooled['cells']):
+                    index = data_row * columns + column
+                    if index < len(state['items']):
+                        found.append((index, slot['frame']))
+            return found
+
+        # appear=: rows added, removed and moved go there instead of jumping.
+        row_motion = None
+        if comp.kwargs.get('appear') and not _motion.is_disabled(_motion_preset()):
+            row_motion = _list_motion.ListMotion(
+                canvas, outer, collection_bg, comp.kwargs['appear'],
+                comp.kwargs.get('stagger') or 0, _motion_preset(),
+                _rows_on_screen, lambda: state['items'],
+                waits=lambda: _screen_motion_feature.running(self))
+        comp._row_motion = row_motion
+
+        def _feed_update(operation, values):
+            if row_motion is None:
+                _feed_apply(operation, values)
+            elif (operation in ('append', 'prepend', 'remove', 'merge', 'rollback')
+                    or (operation == 'replace' and not state['items'])):
+                row_motion.around(lambda: _feed_apply(operation, values))
+            else:
+                if operation != 'update':
+                    row_motion.finish()
+                _feed_apply(operation, values)
+
         def _maybe_request_end():
             if not comp.kwargs.get('on_end_reached'):
                 return
@@ -13658,6 +14289,10 @@ class AppPreview:
         )
         _update_region()
         canvas.after_idle(_maybe_request_end)
+        # A screen opened anew, as a new Activity is on the phone; coming
+        # back to it, or drawing it again, its rows are simply there.
+        if row_motion is not None and state['items'] and getattr(self, '_rendering_anew', True):
+            row_motion.enter()
 
     def _install_row_gestures(self, comp, canvas, pool, state, swipe_right,
                               swipe_left, can_reorder, tag, collection_bg, theme):
@@ -13670,7 +14305,7 @@ class AppPreview:
         """
         from . import gesture_rules as rules
         tokens = dict(theme or {})
-        family = 'Segoe UI' if os.name == 'nt' else 'Helvetica'
+        family = _app_font(10)[0]
         strip = tag + 'Strip'
         gesture = {'pooled': None, 'index': None, 'x': 0, 'y': 0,
                    'mode': None, 'dx': 0.0, 'timer': None, 'origin': 0.0,
@@ -13923,7 +14558,7 @@ class AppPreview:
     def add_label(self, text, fg=None, font=None):
         lbl = tk.Label(
             self.layout, text=text,
-            font=font if font else ("Segoe UI" if os.name == 'nt' else "Helvetica", 14),
+            font=font if font else _app_font(14),
             fg=fg if fg else "#212121", bg="#ffffff", anchor="w", padx=16
         )
         lbl.pack(pady=(4, 2), fill="x")
@@ -13941,8 +14576,8 @@ class AppPreview:
             global_styles, 'carousel', comp_id, include_body=False,
             viewport=_style_viewport)))
         CARD = 140
-        title_font = ('Segoe UI', 11, 'bold') if os.name == 'nt' else ('Helvetica', 11, 'bold')
-        sub_font   = ('Segoe UI', 9) if os.name == 'nt' else ('Helvetica', 9)
+        title_font = _app_font(11, 'bold')
+        sub_font   = _app_font(9)
 
         outer = tk.Frame(parent_widget, bg=bg_color)
         outer.pack(fill='x', padx=8, pady=4)
@@ -14010,8 +14645,8 @@ class AppPreview:
             viewport=_style_viewport)))
         COVER = 150
         COVER_HEIGHT = 110
-        title_font = ('Segoe UI', 11, 'bold') if os.name == 'nt' else ('Helvetica', 11, 'bold')
-        sub_font   = ('Segoe UI', 9) if os.name == 'nt' else ('Helvetica', 9)
+        title_font = _app_font(11, 'bold')
+        sub_font   = _app_font(9)
 
         outer = tk.Frame(parent_widget, bg=bg_color)
         outer.pack(fill='x', padx=10, pady=4)
@@ -14123,7 +14758,7 @@ class AppPreview:
                 comp._input_text_color = text_color
             idle_line   = border_color if border_color else "#bdbdbd"
             focus_line  = focus_border_color if focus_border_color else idle_line
-            input_font  = font if font else ("Segoe UI" if os.name == 'nt' else "Helvetica", 13)
+            input_font  = font if font else _app_font(13)
             box_bg      = bg if bg else "#ffffff"
             try:
                 import tkinter.font as _tkfont
@@ -14170,7 +14805,9 @@ class AppPreview:
                     
                     canvas.itemconfig(
                         entry_win,
-                        width=max(1, w - entry_x - pad_r),
+                        # The same inset as the left: with no padding the
+                        # text box reached the edge and hid the right border.
+                        width=max(1, w - entry_x - max(8, pad_r)),
                     )
 
                 canvas.bind("<Configure>", lambda e: _redraw(e))
@@ -14311,7 +14948,7 @@ class AppPreview:
             idle_line  = border_color if border_color else "#bdbdbd"
             focus_line = focus_border_color if focus_border_color else idle_line
             box_bg     = bg if bg else "#ffffff"
-            input_font = font if font else ("Segoe UI" if os.name == 'nt' else "Helvetica", 13)
+            input_font = font if font else _app_font(13)
             outline_w  = border_width
 
             var = tk.StringVar(value="")  # empty = nada selecionado
@@ -14431,7 +15068,7 @@ class AppPreview:
             text_color = fg if fg else "#212121"
             idle_line  = border_color if border_color else "#bdbdbd"
             focus_line = focus_border_color if focus_border_color else idle_line
-            input_font = font if font else ("Segoe UI" if os.name == 'nt' else "Helvetica", 13)
+            input_font = font if font else _app_font(13)
             box_bg     = bg if bg else "#ffffff"
 
             # Determine number of visible rows from CSS style (default 4)
@@ -14598,7 +15235,7 @@ class AppPreview:
             chk_fg = fg if fg else "#212121"
 
             row = tk.Frame(parent, bg=bg_frame, cursor="hand2")
-            row.pack(pady=(6 + mt, 6 + mb), padx=(ml, mr), fill="x", anchor="w")
+            row.pack(pady=(6 + mt, 6 + mb), padx=(ml, mr), **_choice_pack(parent))
 
             SZ = 20
             cv = tk.Canvas(row, width=SZ, height=SZ, bg=bg_frame, highlightthickness=0)
@@ -14606,7 +15243,7 @@ class AppPreview:
 
             lbl = tk.Label(
                 row, text=placeholder,
-                font=font or (("Segoe UI", 11) if os.name == "nt" else ("Helvetica", 11)),
+                font=font or (_app_font(11)),
                 bg=bg_frame, fg=chk_fg, cursor="hand2",
                 anchor="w", justify="left",
             )
@@ -14715,7 +15352,7 @@ class AppPreview:
             options = [o.strip() for o in placeholder.split("|")] if placeholder else ["Option 1", "Option 2"]
             var = tk.StringVar(value=options[0])
             frame = tk.Frame(parent, bg=bg_frame)
-            frame.pack(pady=(6 + mt, 6 + mb), padx=(16 + ml, 16 + mr), fill="x")
+            frame.pack(pady=(6 + mt, 6 + mb), padx=(ml, mr), **_choice_pack(parent))
             for opt in options:
                 tk.Radiobutton(
                     frame, text=opt, variable=var, value=opt,
@@ -14739,7 +15376,7 @@ class AppPreview:
             # here put "Private account" out of line with the section above it.
             outer.pack(padx=(ml, mr), pady=(mt, mb), fill="x")
 
-            input_font = font if font else ("Segoe UI" if os.name == "nt" else "Helvetica", 13)
+            input_font = font if font else _app_font(13)
 
             # Toggle à direita primeiro (pack order determina posição)
             TW, TH = 46, 24
@@ -14782,7 +15419,7 @@ class AppPreview:
             outer = tk.Frame(parent, bg=bg_frame)
             outer.pack(padx=(16 + ml, 16 + mr), pady=(4 + mt, 4 + mb), fill="x")
 
-            input_font = font if font else ("Segoe UI" if os.name == "nt" else "Helvetica", 13)
+            input_font = font if font else _app_font(13)
             text_color = fg if fg else "#212121"
             box_bg     = bg if bg else "#ffffff"
             outline_c = border_color or "#bdbdbd"
@@ -15643,7 +16280,7 @@ def _card_action_component(action):
 
 
 def card(title=None, subtitle=None, image=None, content=None, actions=None,
-         id=None, variant="elevated", screen=None, parent=None, on_click=None):
+         id=None, variant="elevated", screen=None, parent=None, on_click=None, hero=None):
     """Create a semantic Material card or an empty composable card surface.
 
     ``title``/``subtitle``/``image``/``actions`` provide the ready-made form.
@@ -15654,6 +16291,8 @@ def card(title=None, subtitle=None, image=None, content=None, actions=None,
     normalized = normalize_card_variant(variant)
     comp = ComponentDef('card', comp_id=id, variant=normalized,
                         **({'on_click': on_click} if on_click is not None else {}))
+    if hero is not None:
+        comp.kwargs['hero'] = _screen_motion_rules.hero_name(hero)
     prefix = str(id or 'card')
     if image:
         comp.children.append(ComponentDef(
@@ -15691,7 +16330,7 @@ def card(title=None, subtitle=None, image=None, content=None, actions=None,
     return comp
 
 
-def container(id=None, screen=None, parent=None, on_click=None):
+def container(id=None, screen=None, parent=None, on_click=None, hero=None):
     """
     Cria um contentor (caixa) para agrupar outros componentes (ex: Note Card, Header).
     Pode ser adicionado à raiz do ecrã (screen) ou a outro contentor (parent).
@@ -15699,6 +16338,8 @@ def container(id=None, screen=None, parent=None, on_click=None):
     """
     comp = ComponentDef('container', comp_id=id,
                         **({'on_click': on_click} if on_click is not None else {}))
+    if hero is not None:
+        comp.kwargs['hero'] = _screen_motion_rules.hero_name(hero)
     if parent is not None:
         parent.children.append(comp)
     elif screen is not None:
@@ -15752,6 +16393,67 @@ def pager(id=None, screen=None, parent=None):
     return comp
 
 
+class _OpensInto(list):
+    """An expander's children: its head and its body. ``parent=`` the
+    expander puts a component in the body."""
+
+    def __init__(self, items, body):
+        list.__init__(self, items)
+        self.body = body
+
+    def append(self, comp):
+        self.body.children.append(comp)
+
+
+class ExpanderDef(ComponentDef):
+    """A title that opens what is under it."""
+
+    def _move(self, opening):
+        _expander_feature.move(self, opening, _motion_preset(), _queue_preview_relayout)
+
+    def expand(self):
+        """Open it."""
+        self._move(True)
+
+    def collapse(self):
+        """Close it."""
+        self._move(False)
+
+    def toggle(self):
+        """Open it if it is closed, close it if it is open."""
+        self._move(not self._open)
+
+
+def expander(title, id=None, screen=None, parent=None, expanded=False):
+    """A title that opens and closes what is under it::
+
+        faq = expander("How do refunds work?", id="faq", screen=home)
+        label("Within 30 days, from the orders page.", parent=faq)
+
+    A tap on the title opens it and the height moves, in the theme's motion;
+    ``faq.expand()``, ``faq.collapse()`` and ``faq.toggle()`` do it from code.
+    ``expanded=True`` starts it open. ``#faq`` styles the whole box and
+    ``#faq_body`` the part that opens. On the phone it stays as it was when
+    the screen rotates, and TalkBack says whether it is open.
+    """
+    if not isinstance(title, str) or not title:
+        _expander_rules.refuse('expander() needs its title written out, as text.',
+                               'expander(%r)' % (title,))
+    if not isinstance(expanded, bool):
+        _expander_rules.refuse('expanded= is True or False.', 'expanded=%r' % (expanded,))
+    comp = ExpanderDef('container', comp_id=id)
+    comp._open = expanded
+    comp.body = ComponentDef('container', comp_id=_expander_rules.body_id(id))
+    head = ComponentDef('expander_head', text=title)
+    head.owner = comp
+    comp.children = _OpensInto([head, comp.body], comp.body)
+    if parent is not None:
+        parent.children.append(comp)
+    elif screen is not None:
+        screen._add(comp)
+    return comp
+
+
 def tab(text="", icon=None, id=None, parent=None, describe=None):
     """One page of a ``pager()``: its tab shows ``text``, ``icon`` or both,
     and the components given ``parent=`` this tab are its page.
@@ -15772,15 +16474,21 @@ class ChartDef(ComponentDef):
 
     def set_items(self, items):
         """Draw these items instead: a list of dicts read by the chart's x and
-        y names, or of numbers."""
+        y names, or of numbers. The bars, points or slices move there from
+        where they are, as on the phone."""
         self.kwargs['items'] = list(items or [])
-        redraw = getattr(self, '_chart_redraw', None)
-        if redraw is not None:
-            redraw()
+        self._chart_moved()
 
     def set_value(self, value):
-        """A ring's value (out of its ``max``)."""
+        """A ring's or a progress bar's value (out of its ``max``); it moves
+        there from where it is."""
         self.kwargs['value'] = value
+        self._chart_moved()
+
+    def _chart_moved(self):
+        start = getattr(self, '_chart_grow_start', None)
+        if start is not None:
+            start()
         redraw = getattr(self, '_chart_redraw', None)
         if redraw is not None:
             redraw()
@@ -16176,7 +16884,7 @@ def view_image(src, describe=None):
 
 def image(src, id=None, screen=None, parent=None, *, placeholder=None,
           fallback=None, cache=True, fade_in=False, blur=0, tint=None,
-          aspect_ratio=None, describe=None, command=None, zoom=False):
+          aspect_ratio=None, describe=None, command=None, zoom=False, hero=None):
     """
     Adiciona uma imagem à interface.
 
@@ -16224,6 +16932,8 @@ def image(src, id=None, screen=None, parent=None, *, placeholder=None,
         comp.kwargs['command'] = command
     if zoom:
         comp.kwargs['zoom'] = True
+    if hero is not None:
+        comp.kwargs['hero'] = _screen_motion_rules.hero_name(hero)
     if parent is not None:
         parent.children.append(comp)
         return comp
@@ -16284,7 +16994,7 @@ def video(src, id=None, screen=None, parent=None, *, poster=None,
 
 def avatar(src, size=48, status=None, id=None, screen=None, parent=None, *,
            placeholder=None, fallback=None, cache=True, fade_in=True,
-           blur=0, tint=None, describe=None, command=None):
+           blur=0, tint=None, describe=None, command=None, hero=None):
     """Create a circular profile image with an optional presence badge.
 
     ``command`` runs when it is tapped (a story in a tray); ``describe`` is
@@ -16303,6 +17013,8 @@ def avatar(src, size=48, status=None, id=None, screen=None, parent=None, *,
         comp.kwargs['describe'] = str(describe)
     if command is not None:
         comp.kwargs['command'] = command
+    if hero is not None:
+        comp.kwargs['hero'] = _screen_motion_rules.hero_name(hero)
     if parent is not None:
         parent.children.append(comp)
         return comp
@@ -16571,7 +17283,7 @@ def virtual_collection(items=None, template=None, id=None, screen=None, parent=N
                        item_height=None, buffer=2, on_end_reached=None,
                        on_refresh=None, prefetch=4, variant=None, row=None,
                        swipe_right=None, swipe_left=None, reorder=False,
-                       on_reorder=None):
+                       on_reorder=None, appear=None, stagger=None):
     """Virtualized list/grid with a reusable custom item template.
 
     Only the rows visible in the viewport are materialized in the Previewer.
@@ -16635,9 +17347,15 @@ def virtual_collection(items=None, template=None, id=None, screen=None, parent=N
     lifted by a long press is dropped at a new place; ``reorder=True`` alone
     lets people reorder without telling you. Every swipe and every move is
     also an action TalkBack offers on the row -- nobody needs the gesture.
+
+    ``appear="rise"`` (or ``"fade"``, ``"scale"``) makes the rows arrive one
+    after the other when the list first has rows, ``stagger`` milliseconds
+    apart (40 by default). From then on a row added arrives, a row removed
+    fades and the others close the gap.
     """
     if items is None:
         items = []
+    appear, stagger = _list_motion_rules.parse(appear, stagger)
     gestures = _collection_gestures(layout, swipe_right, swipe_left, reorder, on_reorder)
     row_template = None
     if row is not None:
@@ -16766,6 +17484,8 @@ def virtual_collection(items=None, template=None, id=None, screen=None, parent=N
         on_refresh=on_refresh,
         prefetch=prefetch_count,
         row_template=row_template,
+        appear=appear,
+        stagger=stagger,
         **gestures,
     )
     if parent is not None:
@@ -17163,6 +17883,8 @@ def run(start_screen=None, theme=None, orientation=None):
     _app_orientation = _orientation_written(orientation, "run")
     _active_theme = theme
     _declared_theme[0] = theme
+    # Theme(icons=): the Material Symbols every plain icon name is drawn from.
+    _icons.use_set(getattr(theme, 'icons', None))
     load_styles_now()
     # The app opens the way it was left, which is what the generated
     # onCreate does with the same stored key before the first inflate.
@@ -17565,7 +18287,7 @@ def _show_overlay_preview(overlay, anchor_widget=None):
                 inner, text=str(item), command=lambda value=item: _choose(value),
                 bg=palette['surface'], fg=palette['text'], activebackground=palette['border'],
                 activeforeground=palette['text'], relief='flat', bd=0, anchor='w',
-                font=('Segoe UI', 10) if os.name == 'nt' else ('Helvetica', 10),
+                font=_app_font(10),
                 padx=12, pady=8,
             ).pack(fill='x')
         win.bind('<Escape>', lambda _e: overlay.close())
@@ -17605,7 +18327,7 @@ def _show_overlay_preview(overlay, anchor_widget=None):
     panel.place(relx=.5, rely=.5, anchor='center', relwidth=.86)
     tk.Label(
         panel, text=data.get('title', ''), bg=palette['surface'], fg=palette['text'],
-        font=('Segoe UI', 16, 'bold') if os.name == 'nt' else ('Helvetica', 16, 'bold'),
+        font=_app_font(16, 'bold'),
         anchor='w',
     ).pack(fill='x')
 
@@ -17613,7 +18335,7 @@ def _show_overlay_preview(overlay, anchor_widget=None):
         tk.Label(
             panel, text=data.get('content', ''), bg=palette['surface'], fg=palette['muted'],
             wraplength=max(220, root.winfo_width() - 100), justify='left', anchor='w',
-            font=('Segoe UI', 10) if os.name == 'nt' else ('Helvetica', 10),
+            font=_app_font(10),
         ).pack(fill='x', pady=(10, 18))
         actions = tk.Frame(panel, bg=palette['surface'])
         actions.pack(fill='x')
@@ -17627,7 +18349,7 @@ def _show_overlay_preview(overlay, anchor_widget=None):
             command=lambda: _modal_action(data.get('on_confirm')),
             bg=palette['primary'], fg=palette['on_primary'], relief='flat', bd=0,
             padx=14, pady=8,
-            font=('Segoe UI', 10, 'bold') if os.name == 'nt' else ('Helvetica', 10, 'bold'),
+            font=_app_font(10, 'bold'),
         ).pack(side='right', padx=(8, 0))
         if _dismissable:
             # Um Cancel num ecra de onde nao se pode sair e um botao que nao
@@ -17667,7 +18389,7 @@ def _show_overlay_preview(overlay, anchor_widget=None):
             fields, from_=start, to=end, textvariable=var, width=5,
             wrap=True, justify='center', bg=palette['surface'], fg=palette['text'],
             buttonbackground=palette['border'], relief='flat', bd=0,
-            font=('Segoe UI', 13) if os.name == 'nt' else ('Helvetica', 13),
+            font=_app_font(13),
             format='%02.0f' if index or kind == 'time_picker' else '%04.0f',
         ).pack(side='left', padx=5)
 
@@ -17713,7 +18435,7 @@ def _show_snackbar_preview(message, action=None, on_action=None, duration=3000):
     tk.Label(
         bar, text=str(message), bg='#322F35', fg='#F5EFF7', anchor='w',
         justify='left', wraplength=max(170, root.winfo_width() - 150),
-        font=('Segoe UI', 10) if os.name == 'nt' else ('Helvetica', 10),
+        font=_app_font(10),
     ).pack(side='left', fill='x', expand=True)
 
     def _dismiss(run_action=False):
@@ -17731,7 +18453,7 @@ def _show_snackbar_preview(message, action=None, on_action=None, duration=3000):
         tk.Button(
             bar, text=str(action).upper(), command=lambda: _dismiss(True),
             bg='#322F35', fg=palette['primary'], relief='flat', bd=0,
-            font=('Segoe UI', 9, 'bold') if os.name == 'nt' else ('Helvetica', 9, 'bold'),
+            font=_app_font(9, 'bold'),
         ).pack(side='right', padx=(8, 0))
     root.after(max(500, int(duration)), _dismiss)
     _active_snackbar = bar
@@ -17902,7 +18624,7 @@ def _make_dialog(title, message, buttons):
 
     tk.Label(
         win, text=str(message), wraplength=300, justify='left',
-        padx=20, pady=16, font=('Segoe UI', 10) if os.name == 'nt' else ('Helvetica', 10)
+        padx=20, pady=16, font=_app_font(10)
     ).pack()
 
     btn_frame = tk.Frame(win, pady=10)

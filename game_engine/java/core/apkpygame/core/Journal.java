@@ -21,6 +21,7 @@ import java.util.Map;
  * <pre>
  *   d|m|u ID X Y    pointer down / move / up (virtual units)
  *   kd|ku KEY       key down / up
+ *   t X Y           the phone's tilt (Input.tilt)
  *   back            Back (between steps)
  *   size W H        the surface size
  *   (reads are kept apart, in the order they happened)
@@ -30,6 +31,8 @@ public final class Journal {
     public static final int VERSION = 1;
 
     final String scene, args;
+    /** The seed the game's random started from (a game with seed 0 has a new one each time). */
+    long seed = 1;
     final List<String> lines = new ArrayList<String>();
     final List<String> reads = new ArrayList<String>();
     private int lastWidth = -1, lastHeight = -1;
@@ -45,6 +48,10 @@ public final class Journal {
 
     void key(long step, boolean down, String key) {
         lines.add(step + (down ? " kd " : " ku ") + key);
+    }
+
+    void tilt(long step, double x, double y) {
+        lines.add(step + " t " + x + " " + y);
     }
 
     void back(long step) {
@@ -69,6 +76,7 @@ public final class Journal {
         out.put("engine", Game.VERSION);
         out.put("scene", scene);
         out.put("args", args);
+        out.put("seed", (double) seed);
         out.put("steps", (double) steps);
         out.put("hash", stateHash);
         out.put("events", new ArrayList<Object>(lines));
@@ -91,6 +99,7 @@ public final class Journal {
         }
         Saved s = new Saved();
         s.journal = new Journal(Json.str(o, "scene", ""), Json.str(o, "args", ""));
+        s.journal.seed = (long) Json.num(o, "seed", 1);
         s.steps = (long) Json.num(o, "steps", 0);
         s.hash = Json.str(o, "hash", "");
         for (Object line : Json.list(o, "events")) s.journal.lines.add(String.valueOf(line));

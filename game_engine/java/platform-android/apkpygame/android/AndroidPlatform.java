@@ -3,6 +3,11 @@ package apkpygame.android;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.AssetManager;
+import android.os.Build;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.util.Log;
 
 import apkpygame.core.Platform;
@@ -98,6 +103,40 @@ final class AndroidPlatform implements Platform {
 
     @Override public Logger logger() {
         return LOGGER;
+    }
+
+    private boolean vibrateRefused;
+
+    /**
+     * The motor, for a while (the vibrate action). It needs the VIBRATE permission, which ApkPy writes into
+     * the manifest only for a game that vibrates. It says it is the app's own buzz, as a game's is: Android
+     * would otherwise take a short one for touch feedback, and drop it on a phone with that switched off.
+     */
+    @SuppressWarnings("deprecation")
+    @Override public void vibrate(int milliseconds) {
+        try {
+            Vibrator motor;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager manager = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                motor = manager == null ? null : manager.getDefaultVibrator();
+            } else {
+                motor = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (motor == null || !motor.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 33) {
+                motor.vibrate(VibrationEffect.createOneShot(milliseconds, VibrationEffect.DEFAULT_AMPLITUDE),
+                        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA));
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                motor.vibrate(VibrationEffect.createOneShot(milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                motor.vibrate(milliseconds);
+            }
+        } catch (SecurityException refused) {
+            if (!vibrateRefused) LOGGER.warn("G3050 vibrate: the app has no VIBRATE permission (rebuild it with apkpy)");
+            vibrateRefused = true;
+        } catch (RuntimeException unavailable) {
+            // a phone whose motor will not answer: the game goes on still
+        }
     }
 
     static final Logger LOGGER = new Logger() {

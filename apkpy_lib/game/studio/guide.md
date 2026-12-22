@@ -14,13 +14,33 @@ you would write it, and only that line: open `game/main.py` to see it.
 
 - **Play**: your game, inside the window, with the same engine as on the phone. Pick the scene it starts from. Click
   the game first; then the arrow keys and space play, Esc is the phone's Back button, and the mouse is a finger.
+  To test it: **Pause**, then **Step** moves it on by one step (1/60 of a second). **Speed** plays it at half or a
+  quarter of its speed, or twice as fast. **Show colliders** draws the bodies and the solid tiles over it: yellow is
+  solid, cyan a trigger, green the others (not in a 2.5D view). On the right, **Now** says the scene and the step, and
+  **Variables** shows the game's variables as they change: double-click a value to change it while the game runs.
+  With **Start again when saved**, each time a file of the game is saved, here or in another editor, the game is
+  built again and starts again from the same scene.
 - **My game**: the name under the icon, the app id, the version, and the icon; then the game's size, orientation,
   scaling, background, and its variables (score, lives...): a text shows one as `{score}`.
 - **Objects**: the things of your game, each a `@prefab` in your code. Each part (a picture, a body, a controller,
   what happens on a touch...) is a card: change its settings, add one from "Add a component", or take it away. Your
   own `Script` classes are there too, as behaviours. An `Animator` plays each animation beside its line.
-- **Scenes**: the places of your game. For each: its settings, its camera, its rules ("when lives <= 0, the game
-  ends"), and what is in it. "Add to the scene" puts an object, a text on the screen, a shape or a level in it.
+  "Add a ready behaviour" gives an object a whole behaviour in one click: it runs and jumps, chases the player,
+  shoots, is a coin, a key, a door, a checkpoint, a character that talks... Only what it lacks is added, and the
+  page says what was written. "New ready object" makes a new one from a behaviour, with a picture and sounds to
+  start from. Ctrl+Z takes it back in one go. For the phone: a `Joystick` for the thumb, `OnSwipe` for a swipe,
+  `TopDownController` with input "tilt" to roll by tilting it, and the actions `shake`, `flash`, `slow_motion` and
+  `vibrate` in any list of actions (a hit that you feel).
+- **Scenes**: the places of your game. **Layout** shows the scene as the phone shows it when it opens, drawn by
+  the same engine. Drag a thing to move it; pink lines show where it lines up with the others. Drag an object from
+  the list on the right onto the picture to add it (tick "On the screen" for a button or a text that stays on the
+  screen). The arrow keys move the chosen thing one step, Shift one square of the grid; Delete takes it out.
+  "Screen" is a phone of the shape you pick (tall, 16:9, tablet); "World" is the whole world: the wheel zooms, the
+  right button pans, "All" shows everything. A thing placed by a sum in the code (`WIDTH // 2`) and a level's objects
+  are not moved here: the panel says where to change them.
+  **Settings** has the rest: the scene's settings, its camera, its rules ("when lives <= 0, the game ends"), and
+  each thing in it. On the screen, "anchor" is the corner a button keeps to when a longer phone shows more of the
+  game (scaling "expand"); a `Parallax` is a background that moves slower than the camera.
 - **Levels**: maps of tiles, the files Tiled makes (`.tmj`): paint tiles (left button) and erase (right button), fill,
   pick a tile from the level, place objects on an object layer and drag them, mark a layer solid. New level makes one,
   with a starter set of tiles if you have none.

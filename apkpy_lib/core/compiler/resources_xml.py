@@ -5,6 +5,7 @@ import re
 from ... import icons as icon_catalogue
 from ... import fonts as _fonts
 from ... import motion
+from ...theme import StateShade
 from ...diagnostics import Diagnostic, report_diagnostic
 
 from .state import _ASSET_BASE_DIR
@@ -14,31 +15,48 @@ from .style import (
 )
 
 
-def _generate_font_family_xml(entry):
+def _generate_font_family_xml(entry, slots=None, turned=True):
     """The <font-family> that maps weights and styles onto files.
 
     Every row is written twice, once in each namespace: the framework reads
     android: from API 26, and AppCompat reads app: all the way down to the
     minSdk this project generates.
+
+    ``slots`` are the rows; all of the entry's when not given. A variable
+    file is turned to each weight with fontVariationSettings, which Android
+    reads from 8.0 (API 26). ``turned=False`` is the family for 7.x: one
+    plain row per slant, so a bold there is faked rather than lost -- a
+    variable file declared at 700 and never turned is a regular that says
+    it is bold.
     """
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
         '<font-family xmlns:android="http://schemas.android.com/apk/res/android"',
         '    xmlns:app="http://schemas.android.com/apk/res-auto">',
     ]
-    for slot in _fonts.SLOT_ORDER:
-        if slot not in entry['files']:
-            continue
+    variations = entry.get('variations') or {}
+    rows = [slot for slot in (slots if slots is not None else _fonts.SLOT_ORDER)
+            if slot in entry['files']]
+    seen = set()
+    for slot in rows:
         weight, italic = _fonts.SLOTS[slot]
+        setting = variations.get(slot) if turned else None
+        if slot in variations and not turned:
+            if italic in seen:
+                continue
+            seen.add(italic)
+            weight = 400
         style = 'italic' if italic else 'normal'
-        ref = '@font/' + _fonts.slot_resource_name(entry['name'], slot)
+        ref = '@font/' + _fonts.file_resource_name(entry, slot)
+        turn = (' android:fontVariationSettings="%s"' % setting) if setting else ''
+        app_turn = (' app:fontVariationSettings="%s"' % setting) if setting else ''
         lines.append(
             f'    <font android:fontStyle="{style}"'
-            f' android:fontWeight="{weight}" android:font="{ref}"'
+            f' android:fontWeight="{weight}" android:font="{ref}"{turn}'
         )
         lines.append(
             f'        app:fontStyle="{style}"'
-            f' app:fontWeight="{weight}" app:font="{ref}" />'
+            f' app:fontWeight="{weight}" app:font="{ref}"{app_turn} />'
         )
     lines.append('</font-family>')
     return '\n'.join(lines)
@@ -106,26 +124,69 @@ def _validate_font_registry(registry, base_dir):
             registry.drop(key)
 
 
-def _emit_font_resources(registry, output_files):
-    """Copy every surviving font file into res/font and write its family."""
-    if not registry:
-        return
-    for entry in registry.all().values():
-        for slot, resolved in entry['files'].items():
-            name = _fonts.slot_resource_name(entry['name'], slot)
-            suffix = os.path.splitext(resolved)[1].lower()
-            output_files['res/font/%s%s' % (name, suffix)] = (
-                'COPY_FILE', resolved,
-            )
-        output_files['res/font/%s.xml' % entry['resource']] = (
-            _generate_font_family_xml(entry)
-        )
+def _family_rows(entry):
+    """The family the app names, and one per weight something asked for.
 
-    # A MaterialToolbar title is not a view we can put an attribute on from
-    # the layout, so the typeface reaches it through a text appearance.
-    # Written in both spellings for the same reason the family XML is.
+    The family has regular, medium and bold: Material asks a button, a tab
+    and the bottom bar for 500 by weight. The rest is only written when a
+    style asks for it, so the files nobody draws with stay out of the APK.
+    """
+    files = entry['files']
+    medium = _fonts.resolve(files, 500)[0]
+    rows = [(entry['resource'], [slot for slot in _fonts.SLOT_ORDER if slot in set(
+        _fonts.family_slots(files)) | {medium}])]
+    for weight in sorted(entry.get('used') or ()):
+        rows.append((_fonts.weight_resource_name(entry['name'], weight),
+                     _fonts.weight_slots(files, weight)))
+    return rows
+
+
+# The text appearances that carry the app's typeface where a widget sets its
+# own from a style -- the bottom bar's labels, a tab -- name -> parent.
+_APP_FONT_STYLES = {
+    'ApkpyNavLabel': 'TextAppearance.Material3.LabelMedium',
+    'ApkpyTabLabel': 'TextAppearance.Material3.TitleSmall',
+}
+
+
+def _emit_font_resources(registry, output_files, app_font=None):
+    """Copy every font file in use into res/font and write its families.
+
+    Runs after everything else is written, because that is when it is known
+    which weights were asked for.
+    """
     lines = ['<?xml version="1.0" encoding="utf-8"?>', '<resources>']
-    for entry in registry.all().values():
+    for entry in (registry.all().values() if registry else ()):
+        variations = entry.get('variations') or {}
+        for resource, slots in _family_rows(entry):
+            for slot in slots:
+                resolved = entry['files'][slot]
+                name = _fonts.file_resource_name(entry, slot)
+                suffix = os.path.splitext(resolved)[1].lower()
+                output_files['res/font/%s%s' % (name, suffix)] = (
+                    'COPY_FILE', resolved,
+                )
+            if any(slot in variations for slot in slots):
+                output_files['res/font/%s.xml' % resource] = (
+                    _generate_font_family_xml(entry, slots, turned=False))
+                output_files['res/font-v26/%s.xml' % resource] = (
+                    _generate_font_family_xml(entry, slots))
+            else:
+                output_files['res/font/%s.xml' % resource] = (
+                    _generate_font_family_xml(entry, slots))
+        if entry.get('google'):
+            # The licence travels with the typeface: the family's own text,
+            # or what the font file itself says when the family has none.
+            target = 'app/src/main/assets/licenses/%s.txt' % entry['resource']
+            if entry.get('licence'):
+                output_files[target] = ('COPY_FILE', entry['licence'])
+            else:
+                first = entry['files'][_fonts.family_slots(entry['files'])[0]]
+                output_files[target] = _fonts.notice_from_file(first) + '\n'
+        # A MaterialToolbar title is not a view we can put an attribute on
+        # from the layout, so the typeface reaches it through a text
+        # appearance. Written in both spellings for the same reason the
+        # family XML is.
         resource = entry['resource']
         lines += [
             '    <style name="ApkpyFont_%s"' % resource,
@@ -134,8 +195,23 @@ def _emit_font_resources(registry, output_files):
             '        <item name="fontFamily">@font/%s</item>' % resource,
             '    </style>',
         ]
-    lines.append('</resources>')
-    output_files['res/values/apkpy_fonts.xml'] = chr(10).join(lines)
+    if app_font:
+        layouts = [text for name, text in output_files.items()
+                   if name.startswith('res/layout') and isinstance(text, str)]
+        for style, parent in _APP_FONT_STYLES.items():
+            if not any('@style/%s"' % style in text for text in layouts):
+                continue
+            lines += [
+                '    <style name="%s" parent="%s">' % (style, parent),
+                '        <item name="android:fontFamily">%s</item>' % app_font,
+                '        <item name="fontFamily">%s</item>' % app_font,
+                # Material's 500, from the family above, on 9.0 and later.
+                '        <item name="android:textFontWeight">500</item>',
+                '    </style>',
+            ]
+    if len(lines) > 2:
+        lines.append('</resources>')
+        output_files['res/values/apkpy_fonts.xml'] = chr(10).join(lines)
 
 
 def _generate_divider_xml(divider, horizontal=False):
@@ -171,8 +247,16 @@ def _generate_divider_xml(divider, horizontal=False):
     )
 
 
-def _generate_drawable_xml(bg_color, radius_px, border_color=None, border_width=0, pressed_color=None, focus_color=None, padding=None):
+def _generate_drawable_xml(bg_color, radius_px, border_color=None, border_width=0, pressed_color=None, focus_color=None, padding=None, disabled=None, fade_ms=0):
+    """A shape, or a selector of shapes when the component has states.
+
+    ``disabled`` is (background, border colour) of its :disabled block
+    (state_rules.py): the item ``state_enabled="false"``, first, so a
+    disabled view never shows its pressed colour. ``fade_ms`` is the
+    ``transition:`` of its background, how long the selector fades between
+    them -- the Previewer crossfades a pressed card over the same time."""
     stroke_w = border_width if border_width > 0 else 1
+    states = bool(pressed_color or focus_color or disabled)
 
     # Só desenha borda quando o utilizador define `border-color` — paridade com o
     # preview (que NÃO mete borda por defeito). Antes punha um stroke cinzento
@@ -185,12 +269,57 @@ def _generate_drawable_xml(bg_color, radius_px, border_color=None, border_width=
         padding = (5, 10, 5, 10)
     padding_xml = f'        <padding android:left="{padding[3]}dp" android:top="{padding[0]}dp" android:right="{padding[1]}dp" android:bottom="{padding[2]}dp" />'
 
+    fade = (f' android:enterFadeDuration="{int(fade_ms)}" android:exitFadeDuration="{int(fade_ms)}"'
+            if states and fade_ms and fade_ms > 0 else '')
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
-        '<selector xmlns:android="http://schemas.android.com/apk/res/android">' if (pressed_color or focus_color) else '<shape xmlns:android="http://schemas.android.com/apk/res/android">',
+        f'<selector xmlns:android="http://schemas.android.com/apk/res/android"{fade}>' if states else '<shape xmlns:android="http://schemas.android.com/apk/res/android">',
     ]
 
-    if pressed_color:
+    if disabled:
+        off_bg, off_border = disabled
+        lines += [
+            '    <item android:state_enabled="false">',
+            '        <shape>',
+            f'            <solid android:color="{_color_xml(off_bg or bg_color)}" />',
+            f'            {_corners_xml(radius_px)}',
+        ]
+        off_colour = off_border or (border_color if stroke_xml else None)
+        if off_colour and off_colour != 'none' and border_width > 0:
+            lines.append(f'        <stroke android:width="{stroke_w}dp" android:color="{_color_xml(off_colour)}" />')
+        lines.append(padding_xml)
+        lines += [
+            '        </shape>',
+            '    </item>'
+        ]
+
+    if isinstance(pressed_color, StateShade):
+        # Its own colour with the state layer on top, so it answers in night
+        # mode and under the wallpaper. "stack": nested, the layer would sit
+        # inside the padding, a smaller box within the button.
+        lines += [
+            '    <item android:state_pressed="true">',
+            '        <layer-list android:paddingMode="stack">',
+            '            <item>',
+            '        <shape>',
+            f'            <solid android:color="{_color_xml(bg_color)}" />',
+            f'            {_corners_xml(radius_px)}'
+        ]
+        if stroke_xml: lines.append(stroke_xml)
+        lines.append(padding_xml)
+        lines += [
+            '        </shape>',
+            '            </item>',
+            '            <item>',
+            '        <shape>',
+            '            <solid android:color="@color/apkpy_state_layer" />',
+            f'            {_corners_xml(radius_px)}',
+            '        </shape>',
+            '            </item>',
+            '        </layer-list>',
+            '    </item>'
+        ]
+    elif pressed_color:
         lines += [
             '    <item android:state_pressed="true">',
             '        <shape>',
@@ -225,7 +354,7 @@ def _generate_drawable_xml(bg_color, radius_px, border_color=None, border_width=
             '    </item>'
         ]
 
-    if pressed_color or focus_color:
+    if states:
         lines += [
             '    <item>',
             '        <shape>',
@@ -269,7 +398,7 @@ def _material_icon_path(icon_name):
     return icon_catalogue.path_for(icon_name)
 
 
-def _icon_path_data(icon_name, style='filled'):
+def _icon_path_data(icon_name, style=None):
     """Path data for a catalogue name *or* a user-supplied ``.svg``.
 
     User SVG is flattened to polylines here so the phone draws exactly the
@@ -299,7 +428,8 @@ def _icon_path_data(icon_name, style='filled'):
                 ),
                 expected=(
                     "a Material Icons name such as 'search', 'share' or "
-                    "'chat_bubble_outline', or a path to your own .svg file"
+                    "'chat_bubble_outline', a Material Symbol such as "
+                    "'rounded:favorite', or a path to your own .svg file"
                 ),
                 received=repr(raw),
                 suggestions=(
@@ -505,16 +635,22 @@ def _generate_drawer_item_background_xml(pill_color, radius_dp):
     )
 
 
-def _generate_drawer_item_style_xml(size_sp):
-    """``item-size`` reaches a NavigationView through a text appearance."""
+def _generate_drawer_item_style_xml(size_sp, app_font=None):
+    """``item-size`` and the app's typeface reach a NavigationView through a
+    text appearance."""
+    family = (
+        '        <item name="android:fontFamily">%s</item>\n'
+        '        <item name="fontFamily">%s</item>\n' % (app_font, app_font)
+        if app_font else '')
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<resources>\n'
         '    <style name="ApkpyDrawerItem"'
         ' parent="TextAppearance.AppCompat.Body1">\n'
         '        <item name="android:textSize">%dsp</item>\n'
+        '%s'
         '    </style>\n'
-        '</resources>\n' % size_sp
+        '</resources>\n' % (size_sp, family)
     )
 
 

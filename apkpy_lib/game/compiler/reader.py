@@ -78,6 +78,7 @@ class Reader:
         self.env = {}
         self.imported = set()
         self.game = None
+        self.making = []                              # the prefabs being made now (one that uses itself is refused)
         self._assets = self.program.assets            # shared: a file named in two modules is packed once
 
     # ── errors ───────────────────────────────────────────────────────────
@@ -107,9 +108,11 @@ class Reader:
         return self.model
 
     def parse(self):
-        with open(self.path, encoding="utf-8") as fh:
-            source = fh.read()
-        self.source = source                        # to quote a line in a message (_pycompat.source_text)
+        source = self.program.texts.get(self.display)
+        if source is None:
+            with open(self.path, encoding="utf-8") as fh:
+                source = fh.read()
+        self.source = source                       # to quote a line in a message (_pycompat.source_text)
         try:
             return ast.parse(source, self.display)
         except SyntaxError as e:
@@ -612,6 +615,15 @@ class Reader:
             self.sprite_frame(values, node)
         if func.name == "Canvas":
             self.canvas_values(values, node)
+        if func.name == "Parallax" and isinstance(values.get("image"), (AtlasRef, SheetRef)):
+            self.fail("G1205", "Parallax repeats a whole image: assets.image(...), not a frame of a sheet or atlas",
+                      node, fix='Parallax(assets.image("assets/hills.png"), factor=0.5)')
+        if func.name == "Icons":
+            self.sprite_frame(values, node, "Icons")
+            empty = {"image": values.get("empty")}
+            if "empty_frame" in values:
+                empty["frame"] = values["empty_frame"]
+            self.sprite_frame(empty, node, "Icons")
         return ComponentValue(func.name, values)
 
     def action(self, func, node, args, kwargs):
@@ -992,7 +1004,7 @@ class Reader:
         return RuleModel(m.group(2), m.group(1), m.group(3), float(m.group(4)), actions, node.lineno)
 
     def scene_add(self, func, node, args, kwargs):
-        bound = self.bind(node, "scene.add", ["entity"], ["entity", "at", "rotation", "scale", "name", "ui"],
+        bound = self.bind(node, "scene.add", ["entity"], ["entity", "at", "rotation", "scale", "name", "ui", "anchor"],
                           args, kwargs)
         if "entity" not in bound or not isinstance(bound["entity"][0], EntityModel):
             self.fail("G1205", "scene.add takes an Entity(...) or a prefab", node)
@@ -1000,11 +1012,31 @@ class Reader:
         self.place(e, bound)
         if "ui" in bound:
             e.ui = self.check_type("scene.add", "ui", {"type": "bool"}, *bound["ui"])
+        if "anchor" in bound:
+            # Game(scale="expand") shows more on a longer screen: the corner it keeps to (a button at the bottom right)
+            name = self.check_type("scene.add", "anchor", {"type": "enum", "values": list(ANCHORS)}, *bound["anchor"])
+            if not e.ui:
+                self.fail("G1205", "anchor is for interface entities: scene.add(..., ui=True, anchor=...)",
+                          bound["anchor"][1])
+            e.anchor = ANCHORS[name]
+        self.screen_parts(e, node)
         scene = func.owner.model
         scene.entities.append(e)
         for c in e.components:
             if c.type == "Tilemap":
                 self.tilemap_objects(scene, e, c, node)
+
+    def screen_parts(self, e, node, ui=False):
+        """A Joystick takes the thumb on the screen: on an interface entity (ui=True, or a child of one)."""
+        ui = ui or e.ui
+        for c in e.components:
+            if c.type == "Joystick" and not ui:
+                self.fail("G1205", "Joystick is for interface entities: scene.add(..., ui=True)", node,
+                          cause="The stick stays on the screen while the camera moves, and only an interface entity "
+                                "can take a finger before the world does.",
+                          fix='scene.add(Entity("stick", Joystick()), at=(70, 560), ui=True)')
+        for child in e.children:
+            self.screen_parts(child, node, ui)
 
     def tilemap_objects(self, scene, map_entity, c, node):
         """The map's Tiled objects become entities of the scene, from the objects={...} templates."""
@@ -1115,9 +1147,21 @@ class Reader:
         missing = [p for p in prefab.params if p not in values]
         if missing:
             self.fail("G1206", "%s() needs %s" % (name, ", ".join(missing)), node)
+        making = self.making
+        if name in making:
+            api = name in _api_names()
+            self.fail("G1212", "%s() uses itself" % name, node,
+                      cause=("The object is called %s, like ApkPy's own %s(): inside it, %s(...) is the object again, "
+                             "not ApkPy's." % (name, name, name)) if api else
+                            "An object made of itself never ends.",
+                      fix="Call the object something else, such as %s_%s." % (name, "thing" if api else "part"))
         env = dict(prefab.env)
         env.update(values)
-        result = self.evaluate(prefab.node.body[-1].value, env)
+        making.append(name)
+        try:
+            result = self.evaluate(prefab.node.body[-1].value, env)
+        finally:
+            making.pop()
         if not isinstance(result, EntityModel):
             self.fail("G1212", "@prefab %s has to return an Entity(...)" % name, prefab.node)
         return result
@@ -1151,6 +1195,11 @@ class Reader:
     def close(name, options):
         hits = difflib.get_close_matches(name, list(options), n=3, cutoff=0.6)
         return ["Did you mean %s?" % " or ".join(hits)] if hits else []
+
+
+def _api_names():
+    from .. import api
+    return set(api.__all__)
 
 
 def _png_problem(path):

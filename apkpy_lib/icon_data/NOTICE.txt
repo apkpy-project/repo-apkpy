@@ -6,3 +6,8 @@ Source: https://github.com/google/material-design-icons -- read from the copy
 Android Studio ships (plugins/android/lib/android.jar) by
 tools/build_icon_data.py. Icons that need android:fillType="evenOdd" were left
 out. The data was reformatted, not redrawn.
+
+material_symbols.json.gz is a list of names, not drawings: the Material
+Symbols by Google (Apache License, Version 2.0) at one fixed commit of the
+same repository, listed by tools/build_google_index.py. The drawing of a
+symbol an app uses is fetched from that commit.

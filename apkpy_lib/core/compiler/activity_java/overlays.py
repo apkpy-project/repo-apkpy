@@ -6,6 +6,12 @@ from ...features import font_weight as font_weight_feature
 from ..style import _resolve_color
 from ..expressions import _drop_unused_struct_fields, _escape_java_literal
 from ..statements import _cmds_contain, _fn_cmds
+from ...features import motion as motion_feature
+from ...features import enabled as enabled_feature
+from ...features import press as press_feature
+from .... import animate_rules as _animate_rules
+from ....motion import is_disabled as _motion_is_off
+from ....theme import component_style
 
 
 class Overlays:
@@ -89,7 +95,7 @@ class Overlays:
             lines.append("        view.setText(text);")
             lines.append("        view.setTextSize(size);")
             lines.append("        view.setTextColor(ContextCompat.getColor(this, R.color.apkpy_text));")
-            lines.append("        if (bold) view.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);")
+            lines.append("        if (bold) view.setTypeface(view.getTypeface(), android.graphics.Typeface.BOLD);")
             lines.append("        return view;")
             lines.append("    }")
 
@@ -102,7 +108,8 @@ class Overlays:
                 if overlay_name in self._screen_sheets:
                     lines.extend(sheet_feature.open_method(
                         method, overlay_name, overlay,
-                        font_weight_feature.dialog_watch(sheet_feature._dialog(overlay_name))))
+                        font_weight_feature.dialog_watch(sheet_feature._dialog(overlay_name)),
+                        still=_motion_is_off(self.styles.get('__theme__', {}).get('motion'))))
                 else:
                     lines.extend(sheet_feature.absent_method(method))
 
@@ -276,7 +283,7 @@ class Overlays:
             lines.append("")
             # ok=None is the system's own OK, in the phone's language.
             lines.append("    private void _alertDialog(String title, String message, String ok) {")
-            lines.append("        ApkpyWeight.watch(new AlertDialog.Builder(this)")
+            lines.append("        ApkpyWeight.watch(new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)")
             lines.append("                .setTitle(title)")
             lines.append("                .setMessage(message)")
             lines.append("                .setPositiveButton(ok != null ? ok : getString(android.R.string.ok), null)")
@@ -297,8 +304,21 @@ class Overlays:
             lines.append("    private void _apkpySetState(int id, String state) {")
             lines.append("        View v = findViewById(id);")
             lines.append("        if (v == null) return;")
-            lines.append("        if (!_apkpyStateBase.containsKey(id)) _apkpyStateBase.put(id, new Object[]{")
-            lines.append("                v.getBackground(), v instanceof TextView ? ((TextView) v).getTextColors() : null});")
+            # With animate() in the app, what the view wore before a colour
+            # moved (ApkpyMotion keeps it): set_state(None) puts that back,
+            # and a state drops the colours animate() left, as in the Previewer.
+            _moves = any(
+                _cmds_contain(self.module_init_cmds, _kind) or any(
+                    _cmds_contain(_fn_cmds(body), _kind)
+                    for body in (self.functions_map or {}).values())
+                for _kind in ('comp_animate', 'comp_swap'))
+            if _moves:
+                lines.append("        ApkpyMotion.stopMoving(v);")
+                lines.append("        if (!_apkpyStateBase.containsKey(id)) _apkpyStateBase.put(id, new Object[]{")
+                lines.append("                ApkpyMotion.original(v), ApkpyMotion.originalText(v)});")
+            else:
+                lines.append("        if (!_apkpyStateBase.containsKey(id)) _apkpyStateBase.put(id, new Object[]{")
+                lines.append("                v.getBackground(), v instanceof TextView ? ((TextView) v).getTextColors() : null});")
             lines.append("        Object[] base = _apkpyStateBase.get(id);")
             lines.append("        String s = state == null ? \"\" : state;")
             lines.append("        int bg = 0, fg = 0; boolean hasFg = false;")
@@ -308,6 +328,22 @@ class Overlays:
                     lines.append(f"        if (id == R.id.{_jv} && s.equals(\"{_st}\")) bg = R.drawable.{_res};")
                 for _st, _hex in sorted((cc.get('_state_text') or {}).items()):
                     lines.append(f"        if (id == R.id.{_jv} && s.equals(\"{_st}\")) {{ fg = android.graphics.Color.parseColor(\"{_hex}\"); hasFg = true; }}")
+            # `transition:` in a component's own block: the old look fades
+            # into the new one (ApkpyMotion.crossfade, the text colour by
+            # ArgbEvaluator), as the Previewer blends the two pictures
+            # (ui._state_transition reads the same block).
+            _preset = self.styles.get('__theme__', {}).get('motion')
+            _trans = []
+            for cc in _stateful:
+                _kind = 'inputs' if cc.get('comp_type') == 'input_field' else cc.get('comp_type')
+                _st_style = component_style(self.styles, _kind, cc.get('id'), variant=cc.get('variant'))
+                _bgt = _animate_rules.transition_for(_st_style, 'background', _preset)
+                _fgt = _animate_rules.transition_for(_st_style, 'color', _preset)
+                if _bgt or _fgt:
+                    _trans.append((cc['_java_var'], _bgt, _fgt))
+            if _trans:
+                lines.append("        android.graphics.drawable.Drawable _before = v.getBackground();")
+                lines.append("        int _beforeText = v instanceof TextView ? ((TextView) v).getCurrentTextColor() : 0;")
             lines.append("        int l = v.getPaddingLeft(), t = v.getPaddingTop(), r = v.getPaddingRight(), b = v.getPaddingBottom();")
             lines.append("        if (bg != 0) v.setBackgroundResource(bg); else v.setBackground((android.graphics.drawable.Drawable) base[0]);")
             lines.append("        v.setPadding(l, t, r, b);")
@@ -315,7 +351,47 @@ class Overlays:
             lines.append("            if (hasFg) ((TextView) v).setTextColor(fg);")
             lines.append("            else if (base[1] != null) ((TextView) v).setTextColor((android.content.res.ColorStateList) base[1]);")
             lines.append("        }")
+            if _trans:
+                lines.append("        long _bgMs = 0L, _fgMs = 0L;")
+                lines.append("        ApkpyEase _bgEase = null, _fgEase = null;")
+                for _tjv, _bgt, _fgt in _trans:
+                    _parts = []
+                    if _bgt:
+                        _parts.append("_bgMs = %dL; _bgEase = %s;" % (_bgt[0], motion_feature.java_new(_bgt[1])))
+                    if _fgt:
+                        _parts.append("_fgMs = %dL; _fgEase = %s;" % (_fgt[0], motion_feature.java_new(_fgt[1])))
+                    lines.append("        if (id == R.id.%s) { %s }" % (_tjv, " ".join(_parts)))
+                lines.append("        if (_bgMs > 0) ApkpyMotion.crossfade(v, _before, _bgMs, _bgEase);")
+                lines.append("        if (_fgMs > 0 && v instanceof TextView) {")
+                lines.append("            int _afterText = ((TextView) v).getCurrentTextColor();")
+                lines.append("            if (_afterText != _beforeText) {")
+                lines.append("                ((TextView) v).setTextColor(_beforeText);")
+                lines.append("                ApkpyMotion.to(v, _fgMs, 0L, _fgEase, false, false, null,")
+                lines.append("                        ApkpyMotion.COLOR, (double) (_afterText & 0xFFFFFFFFL));")
+                lines.append("            }")
+                lines.append("        }")
             lines.append("    }")
+
+        # disable() / enable(): setEnabled on the view and everything in it,
+        # with the opacity and text colour of its :disabled block
+        # (core/features/enabled.py, state_rules.py).
+        _switched = enabled_feature.targets(
+            [self.module_init_cmds] + [_fn_cmds(body) for body in (self.functions_map or {}).values()])
+        if self._haptics_of():
+            lines.extend(press_feature.tick_method())
+        if getattr(self, '_uses_ripple', False):
+            lines.extend(press_feature.ripple_method())
+        _views = []
+        if _switched:
+            for _py_var in _switched:
+                _jv = self._visible_view_of(_py_var)
+                _cc = next((cc for cc in self.all_comps_flat if cc.get('_py_var') == _py_var), None)
+                if not _jv or _cc is None:
+                    continue
+                _dim, _text = enabled_feature.disabled_look(self.styles, _cc)
+                _views.append((_jv, _dim, str(_resolve_color(_text)) if _text else None))
+        if _views:
+            lines.extend(enabled_feature.method_java(_views))
 
         if self.has_confirm:
             lines.append("")
@@ -331,7 +407,7 @@ class Overlays:
                 lines.append("                () -> { if (cb != null) cb.onResult(false); });")
                 lines.append("    }")
         if self.has_confirm and not _styled_dialogs:
-            lines.append("        ApkpyWeight.watch(new AlertDialog.Builder(this)")
+            lines.append("        ApkpyWeight.watch(new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)")
             lines.append("                .setTitle(title)")
             lines.append("                .setMessage(message)")
             lines.append("                .setPositiveButton(ok != null ? ok : getString(android.R.string.ok), (d, w) -> { if (cb != null) cb.onResult(true); })")

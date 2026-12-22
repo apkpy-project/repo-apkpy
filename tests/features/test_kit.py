@@ -835,7 +835,8 @@ class OnTheDeskInThePreviewer(unittest.TestCase):
             self.assertNotIn("mic", preview.status_glyphs())
 
             p.ns["speech"].listen(on_result=p.ns["answered"])
-            p.settle(0.4)
+            # Not a fixed wait: on a busy machine the sheet took longer.
+            self.assertIsNotNone(p.until(kit_surfaces.current))
             kit_surfaces.current().close()
             p.settle(0.5)
             self.assertEqual(p.ns["HEARD"][-1], (False, "cancelled"))

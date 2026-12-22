@@ -21,6 +21,8 @@ A name the top of the file sets and only the top of the file reads is fine:
 """
 
 import ast
+import copy
+import re
 
 from .. import unsupported
 
@@ -159,3 +161,79 @@ def refuse_rebound_reads(tree):
                 ],
                 received='%s = ... inside %s' % (name, kind),
             )
+
+
+def _python_name(name):
+    """The name as the app wrote it: java_names.py gave R the name R_."""
+    from .java_names import CLASHES
+    return name[:-1] if name.endswith('_') and name[:-1] in CLASHES else name
+
+
+def _as_written(node):
+    """A copy of `node` with the names java_names.py changed given back."""
+    node = copy.deepcopy(node)
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name):
+            sub.id = _python_name(sub.id)
+    return node
+
+
+_NOT_CODE = re.compile(r'"(?:\\.|[^"\\\n])*"' r"|'(?:\\.|[^'\\\n])*'"
+                       r'|/\*.*?\*/|//[^\n]*', re.S)
+
+
+def _code_only(java):
+    """The Java without its strings and comments: `/** @native def buzz */`
+    names buzz without using it."""
+    return _NOT_CODE.sub(' ', java)
+
+
+def _java_mentions(java, name):
+    """(used, declared): the generated Java reads `name`, and declares it.
+    `java` is code only (_code_only)."""
+    word = re.escape(name)
+    used = re.search(r'(?<![\w.$])' + word + r'(?![\w$(])', java) is not None
+    declared = re.search(
+        r'[\w>\]]\s+' + word + r'\s*[=;,):]'      # String NAME = / long NAME; / (String NAME)
+        r'|' + r'(?<![\w.$])' + word + r'\s*\)?\s*->',  # NAME -> / (a, NAME) ->
+        java) is not None
+    return used, declared
+
+
+def refuse_dropped_reads(tree, dropped, output_files):
+    """`R = random.randint(1, 6)` at the top of the file, read by a function.
+
+    The top of the file is worked out when the app is built
+    (module_constants.py); a value only known while the app runs -- a call
+    the reader has no place for -- was left out of the Java, and the
+    function that read the name stopped javac with "cannot find symbol".
+    Asked of the Java itself, after it is written: a name another part of
+    the compiler declared, or that no Java uses, is fine as it is. Each file
+    is asked on its own: `char first` inside ApkpyValues declared nothing
+    the screen could read, and `first = f()` went on to javac.
+    """
+    if not dropped:
+        return
+    body = getattr(tree, 'body', [])
+    reads = _free_reads(tree)
+    files = [_code_only(text) for path, text in output_files.items()
+             if path.endswith('.java') and isinstance(text, str)]
+    for name, stmt in dropped:
+        if name not in reads or not any(stmt is top for top in body):
+            continue
+        if not any(used and not declared
+                   for used, declared in (_java_mentions(java, name) for java in files)):
+            continue
+        shown = _python_name(name)
+        unsupported.raise_unsupported(
+            stmt,
+            cause=('%s gets its value at the top of the file from a call that is '
+                   'only answered while the app runs, and a function reads %s. '
+                   'The top of the file is worked out when the app is built, so '
+                   'the function would have nothing to read.' % (shown, shown)),
+            suggestions=[
+                'Work %s out inside the function that reads it, or in a small '
+                'function that returns the value.' % shown,
+            ],
+            received='%s = %s' % (shown, unsupported.describe(_as_written(stmt.value))),
+        )

@@ -23,8 +23,9 @@ __all__ = [
     "PRESETS", "MOMENTS", "DEFAULT_PRESET",
     "normalise_preset", "parse_duration", "duration", "is_disabled",
     "ease", "android_interpolator",
-    "normalise_press", "normalise_transition", "normalise_indicator",
-    "PRESS_MODES", "SCREEN_TRANSITIONS", "NAV_INDICATORS",
+    "normalise_press", "normalise_haptic", "normalise_transition", "normalise_indicator",
+    "screen_kind",
+    "PRESS_MODES", "HAPTICS", "SCREEN_TRANSITIONS", "NAV_INDICATORS",
     "STREAM_SPEEDS", "DEFAULT_STREAM", "stream_step",
 ]
 
@@ -48,10 +49,15 @@ MOMENTS = {
     "nav": 0.8,
     "visibility": 1.0,
     "screen": 1.5,
+    # A chart's bars or a progress bar moving to new numbers: the eye follows
+    # a change of quantity, so it is allowed the longest.
+    "value": 2.5,
 }
 
 PRESS_MODES = ("none", "tint", "scale")
-SCREEN_TRANSITIONS = ("none", "slide", "slide_up")
+HAPTICS = ("none", "tick")
+SCREEN_TRANSITIONS = ("none", "slide", "slide_up", "fade", "fade_through", "zoom",
+                      "shared_x", "shared_y", "shared_z")
 NAV_INDICATORS = ("none", "line", "pill")
 
 
@@ -186,8 +192,17 @@ def normalise_press(value):
     return _one_of(value, PRESS_MODES, "press:", "tint")
 
 
+def normalise_haptic(value):
+    return _one_of(value, HAPTICS, "haptic:", "none")
+
+
 def normalise_transition(value):
     return _one_of(value, SCREEN_TRANSITIONS, "transition=", "none")
+
+
+def screen_kind(asked, theme=None):
+    """What a navigation plays: what it asked for, or else the theme's."""
+    return normalise_transition(theme if asked is None else asked)
 
 
 def normalise_indicator(value):

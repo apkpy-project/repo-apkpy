@@ -225,6 +225,103 @@ enemies = table("data/enemies", Enemy)
     assert r.returncode == 0 and ("fine" in r.stdout or "no screen" in r.stdout), r.stdout + r.stderr
 
 
+EVERY_PAGE = r"""
+import tkinter as tk
+from apkpy_lib.game.studio.ui import make_root
+from apkpy_lib.game.studio.shell import Shell
+try:
+    root = make_root("Studio")
+except tk.TclError:
+    print("no screen")
+    raise SystemExit
+root.withdraw()
+st = Shell(root, ".")
+root.update()
+objects = st.show("objects")
+for _, piece in objects.code.prefabs():
+    objects.go_to(piece.name)
+    root.update()
+scenes = st.show("scenes")
+for piece in scenes.code.scenes():
+    scenes.go_to(piece.name)
+    root.update()
+st.close_screens()
+root.destroy()
+print("fine")
+"""
+
+
+GAMES = sorted(name for name in os.listdir(EXAMPLES) if os.path.isfile(os.path.join(EXAMPLES, name, "game", "main.py")))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", GAMES)
+def test_every_object_and_scene_of_the_examples_opens(tmp_path, name):
+    """Each object's page and each scene's page draws. The cave's player has on_death=[LOSE]: a name, not a call,
+    in a list of actions, which the Objects page could not draw."""
+    folder = copy_of(os.path.join(EXAMPLES, name), tmp_path / name)
+    r = run(folder, EVERY_PAGE)
+    assert r.returncode == 0 and ("fine" in r.stdout or "no screen" in r.stdout), r.stdout + r.stderr
+
+
+CAVE_WINDOW = r"""
+import time, tkinter as tk
+from apkpy_lib.game.studio.ui import make_root
+from apkpy_lib.game.studio.shell import Shell
+try:
+    root = make_root("Studio")
+except tk.TclError:
+    print("no screen")
+    raise SystemExit
+root.geometry("900x600")
+root.withdraw()
+st = Shell(root, ".")
+
+def settle():
+    for _ in range(20):
+        root.update()
+        time.sleep(0.01)
+
+def inside(widget, cls):
+    out = []
+    for child in widget.winfo_children():
+        if isinstance(child, cls):
+            out.append(child)
+        out.extend(inside(child, cls))
+    return out
+
+objects = st.show("objects")
+objects.go_to("player")
+settle()
+objects.detail.canvas.yview_moveto(1.0)
+settle()
+assert objects.detail.canvas.yview()[0] > 0
+st.go("objects", "friend")
+settle()
+assert objects.detail.canvas.yview()[0] == 0, "another object's page starts at its top"
+box = inside(objects.detail.inner, tk.Text)[0]
+assert box.get("1.0", "end").splitlines()[1] == "Bats wake up when you get close. F, or the red button, fires."
+box.delete("1.0", "end")
+box.insert("1.0", "Hi, you.\nShoot, then jump.\n\n")
+box.typed()
+st.save_all()
+text = open("game/main.py", encoding="utf-8").read()
+assert '"Hi, you."' in text and '"Shoot, then jump."' in text, text
+st.close_screens()
+root.destroy()
+print("fine")
+"""
+
+
+@pytest.mark.slow
+def test_the_cave_in_the_studio_a_page_from_its_top_and_lines_with_commas(tmp_path):
+    folder = copy_of(os.path.join(EXAMPLES, "cave"), tmp_path / "cave")
+    r = run(folder, CAVE_WINDOW)
+    assert r.returncode == 0 and ("fine" in r.stdout or "no screen" in r.stdout), r.stdout + r.stderr
+    c = check(folder)
+    assert c.returncode == 0, c.stdout + c.stderr
+
+
 CODE_WINDOW = r"""
 import os, sys, time, tkinter as tk
 from apkpy_lib.game.studio.ui import make_root
@@ -368,3 +465,48 @@ def test_my_game_keeps_the_line_endings_of_the_files_it_writes(tmp_path):
     app.values["version_name"] = "2.0"
     app.save()
     assert toml.read_bytes() == b'[app]\r\nversion_name = "2.0"\r\nname = "B"\r\napplication_id = "com.t.a"\r\n'
+
+
+GARDEN_WINDOW = r"""
+import time, tkinter as tk
+from apkpy_lib.game.studio.ui import make_root
+from apkpy_lib.game.studio.shell import Shell
+try:
+    root = make_root("Studio")
+except tk.TclError:
+    print("no screen")
+    raise SystemExit
+root.geometry("900x600")
+root.withdraw()
+st = Shell(root, ".")
+for _ in range(20):
+    root.update()
+    time.sleep(0.01)
+st.go("scenes", "garden")
+for _ in range(20):
+    root.update()
+    time.sleep(0.01)
+
+def texts(widget):
+    out = []
+    for child in widget.winfo_children():
+        if isinstance(child, tk.Label):
+            out.append(child.cget("text"))
+        out.extend(texts(child))
+    return out
+
+seen = texts(root)
+start = seen.index("In the scene")
+titles = [t for t in seen[start:] if t in ("hedge", "marble", "gem", "thorns", "grass", "stick")]
+assert titles.count("hedge") == 6 and titles.count("gem") == 8 and "marble" in titles and "stick" in titles, titles
+assert "change" in seen[start:], "an Entity(...) written in the add can still be changed there"
+print("fine")
+"""
+
+
+@pytest.mark.slow
+def test_a_prefab_in_a_scene_is_shown_by_its_name(tmp_path):
+    """hedge(WIDTH, 20) in a scene showed as "Entity": every call in an add was taken for an Entity(...) there."""
+    folder = copy_of(os.path.join(EXAMPLES, "marble"), tmp_path / "marble")
+    r = run(folder, GARDEN_WINDOW)
+    assert r.returncode == 0 and ("fine" in r.stdout or "no screen" in r.stdout), r.stdout + r.stderr

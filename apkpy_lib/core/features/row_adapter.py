@@ -234,11 +234,32 @@ JAVA = r'''
 '''
 
 
-def emit(lines):
+def _with_heroes(text):
+    """A row's hero has a name of its own, and the tapped row is the one that flies."""
+    for old, new in (
+            ('                } else if ("describe".equals(kind)) {',
+             '                } else if ("hero".equals(kind)) {\n'
+             '                    view.setTransitionName(value + ":" + position);\n'
+             '                } else if ("describe".equals(kind)) {'),
+            ('view.setOnClickListener(v -> action.onClick(raw));',
+             'view.setOnClickListener(v -> { ApkpyScreenMotion.tapped(holder.itemView); '
+             'action.onClick(raw); });'),
+            ('holder.itemView.setOnClickListener(v -> click.onClick(raw));',
+             'holder.itemView.setOnClickListener(v -> { ApkpyScreenMotion.tapped(holder.itemView); '
+             'click.onClick(raw); });')):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+def emit(lines, heroes=False):
     """Add the adapter class to an Activity that has a row= collection."""
     from ...data_rules import FIELD_OFF
     off = ", ".join('"%s"' % value for value in FIELD_OFF)
-    lines.extend(JAVA.strip('\n').replace("__FIELD_OFF__", off).splitlines())
+    text = JAVA.strip('\n').replace("__FIELD_OFF__", off)
+    if heroes:
+        text = _with_heroes(text)
+    lines.extend(text.splitlines())
     lines.append("")
 
 

@@ -108,6 +108,19 @@ class ThePhone(unittest.TestCase):
         self.assertIn('public void select(int index, boolean animate)', java)
         self.assertIn('public void attachTabs(TabLayout strip', java)
 
+    def test_the_slide_takes_the_previewers_time_and_curve(self):
+        # It was 250 ms with a DecelerateInterpolator, against the nav moment
+        # (144 ms at "standard") and motion.ease() in the Previewer.
+        from apkpy_lib import motion
+        java = self.files['java/ApkpyPager.java']
+        self.assertIn('animator.setDuration(%d);' % motion.duration('nav', None), java)
+        self.assertIn('new PathInterpolator(0.4f, 0f, 0.2f, 1f)', java)
+        self.assertNotIn('Decelerate', java)
+        from apkpy_lib.core.features import pager as pager_feature
+        slow = pager_feature.generate_java('com.apkpy.app', 'expressive')
+        self.assertIn('animator.setDuration(%d);' % motion.duration('nav', 'expressive'), slow)
+        self.assertIn('animator.setDuration(0);', pager_feature.generate_java('com.apkpy.app', 'none'))
+
 
 class TheSharedRule(unittest.TestCase):
 

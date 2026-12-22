@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
@@ -132,6 +133,10 @@ run(start_screen=home)
 '''
 
 
+@unittest.skipUnless(sys.version_info[:2] == (3, 13),
+                     "the phone gives CPython 3.13's words for a division by zero; 3.12 and "
+                     "earlier say 'integer division or modulo by zero' for %, 3.14 says "
+                     "'division by zero'")
 class TheAnswersTests(unittest.TestCase):
     """The generated Java shows what CPython shows, button by button."""
 

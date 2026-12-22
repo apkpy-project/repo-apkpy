@@ -10,10 +10,10 @@ from tkinter import messagebox, simpledialog
 
 from PIL import Image, ImageDraw, ImageTk
 
-from .code import ENTITY_FIELDS, GROUPS, SCRIPT_TYPES, component_spec, doc_of, slug
+from .code import ENTITY_FIELDS, GROUPS, SCRIPT_TYPES, api_names, component_spec, doc_of, slug
 from .fields import CODE_FONT, CallForm, line
 from .source import Call, prefab_text
-from .ui import BAD, LINE, MUTED, PANEL, Scrolling, px
+from .ui import BAD, GOOD, LINE, MUTED, PANEL, WARN, Scrolling, px
 
 PREVIEW = 96
 NAME_FIELD = {"name": {"type": "string", "required": True, "doc": "the entity's name: scene.find(\"name\"), a camera's follow"}}
@@ -41,6 +41,14 @@ class EntityEditor(tk.Frame):
         self.source, self.path, self.names, self.section = source, path, list(names), section
         entity = source.at(path)
         bg = self.cget("bg")
+        said = getattr(screen, "message", None)      # (the path of the Entity it is about, or None; the words)
+        if said and said[0] in (None, path):
+            screen.message = None
+            done, _, still = said[1].partition("\n")
+            for text, colour in ((done, GOOD), (still, WARN)):
+                if text:
+                    tk.Label(self, text=text, fg=colour, bg=bg, anchor="w", justify="left",
+                             wraplength=px(self, 600)).pack(anchor="w", fill="x", pady=(0, px(self, 8)))
         CallForm(self, screen, source, path, dict(NAME_FIELD, **ENTITY_FIELDS), ["name"], names=names,
                  section=section).pack(anchor="w", fill="x")
         scripts = self.code.scripts()
@@ -65,6 +73,8 @@ class EntityEditor(tk.Frame):
                 sub.add_command(label=name, command=lambda c=name: self.add(c))
             menu.add_cascade(label="Your behaviours (Script)", menu=sub)
         menu_button.configure(menu=menu)
+        tk.Button(bar, text="Add a ready behaviour...", command=self.ready, padx=px(self, 8),
+                  pady=px(self, 3)).pack(side="left", padx=(px(self, 6), 0))
         self.note = tk.Label(bar, text="", fg=BAD, bg=bg)
         self.note.pack(side="left", padx=px(self, 8))
 
@@ -105,10 +115,42 @@ class EntityEditor(tk.Frame):
         self.screen.touched(self.section)
         self.screen.redraw()
 
+    def ready(self):
+        """The ready behaviours (behaviours.py), to add one to this object."""
+        entity = self.source.at(self.path)
+        first = entity.get(0)
+        label = first.value if first is not None and first.kind == "literal" else "this object"
+        open_behaviours(self, self.code, (self.source, self.path, label), lambda said, name: self.added(said))
+
+    def added(self, said):
+        self.screen.message = (self.path, said)
+        self.screen.touched(self.section)
+        if hasattr(self.screen, "fill_list"):
+            self.screen.after_idle(self.screen.fill_list)      # a bullet, a button: new objects it came with
+        else:
+            self.screen.redraw()
+
     def remove(self, value):
         self.source.remove_arg(self.source.at(self.path), value.path[-1])
         self.screen.touched(self.section)
         self.screen.redraw()
+
+
+def open_behaviours(widget, code, target, done):
+    """The ready behaviours in a window of their own over the Studio; done(message, name) after the change."""
+    from .behaviours import Behaviours
+    top = widget.winfo_toplevel()
+    box = tk.Toplevel(top)
+    box.title("Studio: ready behaviours")
+    box.geometry("%dx%d" % (px(top, 1040), px(top, 700)))
+    box.transient(top)
+
+    def finished(said, name):
+        box.destroy()
+        done(said, name)
+
+    Behaviours(box, code, finished, target=target, cancel=box.destroy).pack(fill="both", expand=True)
+    return box
 
 
 class ObjectsScreen(tk.Frame):
@@ -120,6 +162,7 @@ class ObjectsScreen(tk.Frame):
         tk.Frame.__init__(self, parent)
         self.shell, self.code = shell, shell.code
         self.chosen = None
+        self.message = None              # what a ready behaviour did, said once on the object's page: (path, words)
         self.expanded = set()            # the components showing all their settings
         left = tk.Frame(self, padx=px(self, 10), pady=px(self, 10))
         left.pack(side="left", fill="y")
@@ -129,6 +172,7 @@ class ObjectsScreen(tk.Frame):
         self.items.pack(fill="y", expand=True)
         self.items.bind("<<ListboxSelect>>", lambda e: self.pick())
         tk.Button(left, text="New object...", command=self.new).pack(fill="x", pady=(px(self, 6), 0))
+        tk.Button(left, text="New ready object...", command=self.new_ready).pack(fill="x", pady=(px(self, 4), 0))
         tk.Button(left, text="Delete", command=self.delete).pack(fill="x", pady=(px(self, 4), 0))
         tk.Frame(self, bg=LINE, width=1).pack(side="left", fill="y")
         self.detail = Scrolling(self)
@@ -174,6 +218,10 @@ class ObjectsScreen(tk.Frame):
         self.fill_list()
 
     def show_chosen(self):
+        if self.chosen != getattr(self, "shown", None):
+            # another one: its page from the top, not where the last one was scrolled to
+            self.shown = self.chosen
+            self.detail.to_top()
         inner = self.detail.inner
         for child in inner.winfo_children():
             child.destroy()
@@ -230,6 +278,10 @@ class ObjectsScreen(tk.Frame):
         if word in taken:
             messagebox.showinfo("That name is taken", "There is already something called %s in the code." % word, parent=self)
             return
+        if word in api_names():
+            messagebox.showinfo("That name is ApkPy's", "%s is a name ApkPy uses itself (%s(...)). Call the object "
+                                "something else, such as %s_thing." % (word, word, word), parent=self)
+            return
         images = self.code.asset_names(main, "image")
         look = "Sprite(%s)" % images[0] if images else 'Shape(size=(16, 16), color="#ffd45c")'
         text = prefab_text(word, word, [look, "Collider(size=(16, 16))"], tags=[word])
@@ -238,6 +290,18 @@ class ObjectsScreen(tk.Frame):
         main.add_statement(text, after=anchor[-1] if anchor else None)
         self.code.touch(self.section)
         self.chosen = word
+        self.shell.content_changed()
+        self.fill_list()
+
+    def new_ready(self):
+        if self.code.main is None:
+            return
+        open_behaviours(self, self.code, None, self.made_ready)
+
+    def made_ready(self, said, name):
+        self.message = (None, said)
+        self.code.touch(self.section)
+        self.chosen = name
         self.shell.content_changed()
         self.fill_list()
 
@@ -342,15 +406,26 @@ def fit(img, side, background=GREY):
     return out
 
 
+def engine_colour(text, fallback=(255, 255, 255, 255)):
+    """(r, g, b, a) of a colour as the engine reads it (Color.parse): "#rgb", "#rrggbb" or "#aarrggbb", the alpha
+    first; anything else is the fallback."""
+    h = text[1:] if isinstance(text, str) and text.startswith("#") else ""
+    if len(h) == 3:
+        h = "".join(c + c for c in h)
+    if len(h) not in (6, 8) or any(c not in "0123456789abcdefABCDEF" for c in h):
+        return fallback
+    return int(h[-6:-4], 16), int(h[-4:-2], 16), int(h[-2:], 16), int(h[:2], 16) if len(h) == 8 else 255
+
+
 def shape_picture(value, side, background=GREY):
     def got(key, default):
         v = value.get(key)
         return v.value if v is not None and v.kind == "literal" else default
 
-    color = got("color", "#ffffff")
-    rgb = tuple(int(color[i:i + 2], 16) for i in (1, 3, 5)) if len(color) >= 7 else (255, 255, 255)
+    rgb = engine_colour(got("color", "#ffffff"))
     pic = Image.new("RGBA", (side, side), background or (0, 0, 0, 0))
-    draw = ImageDraw.Draw(pic)
+    shape = Image.new("RGBA", (side, side), (0, 0, 0, 0))       # a see-through colour lets the background show
+    draw = ImageDraw.Draw(shape)
     if got("shape", "rect") == "circle":
         r = min(float(got("radius", 5)), side / 2 - 4)
         scale = (side / 2 - 4) / r if r else 1
@@ -361,4 +436,4 @@ def shape_picture(value, side, background=GREY):
         scale = min((side - 8) / max(w, 1), (side - 8) / max(h, 1), 4)
         w, h = w * scale, h * scale
         draw.rectangle((side / 2 - w / 2, side / 2 - h / 2, side / 2 + w / 2, side / 2 + h / 2), fill=rgb)
-    return pic
+    return Image.alpha_composite(pic, shape)

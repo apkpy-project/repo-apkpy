@@ -146,6 +146,9 @@ run(start_screen=home)
 '''
 
 
+@unittest.skipUnless((3, 9) <= sys.version_info[:2] <= (3, 13),
+                     "the phone keeps the order of CPython 3.9 to 3.13; 3.8 and 3.14 build "
+                     "some sets in another order")
 class TheAnswersTests(unittest.TestCase):
     def test_the_same_answers_as_cpython(self):
         inputs = ["ab", "", "abcde"]

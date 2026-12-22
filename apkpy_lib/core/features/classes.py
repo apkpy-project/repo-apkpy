@@ -52,6 +52,7 @@ first function that uses it: each such function starts with
 
 import ast
 import copy
+import os
 
 NEW = "__apkpy_new__"
 GETATTR = "__apkpy_getattr__"
@@ -67,7 +68,7 @@ READY = "_apkpy_ready"
 # What the last desugar found, for the compiler: whether to write
 # ApkpyObjects.java, each class's parent for isinstance(), and the error classes
 # of the app (name -> parent error, name -> the message raise Name() gives).
-STATE = {'used': False, 'parents': {}, 'errors': {}, 'error_defaults': {}}
+STATE = {'used': False, 'parents': {}, 'modules': {}, 'errors': {}, 'error_defaults': {}}
 
 _DUNDERS = ('__init__', '__str__', '__repr__', '__eq__')
 
@@ -1281,7 +1282,7 @@ class _Analysis(object):
         if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
             try:
                 from .. import ast_compat
-                ann = ast_compat.normalise(ast.parse(ann.value, mode='eval')).body
+                ann = ast_compat.parse(ann.value, mode='eval').body
             except SyntaxError:
                 return None
         if isinstance(ann, ast.Name):
@@ -2217,7 +2218,7 @@ _UI_CALLS = frozenset((
     'button', 'inputs', 'input_field', 'label', 'container', 'card', 'image', 'video',
     'camera_view', 'map_view', 'avatar', 'list_row', 'list_view', 'virtual_collection',
     'markdown', 'rich_text', 'tree_view', 'carousel', 'grid', 'spinner', 'skeleton',
-    'empty_state', 'error_state', 'upload_button', 'pager', 'tab', 'chart', 'chips',
+    'empty_state', 'error_state', 'upload_button', 'pager', 'tab', 'expander', 'chart', 'chips',
     'segmented', 'bottom_sheet', 'modal', 'menu', 'popup_menu', 'context_menu',
     'date_picker', 'time_picker', 'drawer', 'app_bar', 'sliver_app_bar', 'Screen',
     'responsive', 'tooltip', 'lifecycle', 'run', 'Theme', 'state'))
@@ -2293,6 +2294,7 @@ def desugar(tree):
     """Rewrite the module's classes as functions of the module and object-store calls."""
     STATE['used'] = False
     STATE['parents'] = {}
+    STATE['modules'] = {}
     STATE['errors'], STATE['error_defaults'] = {}, {}
     if not any(isinstance(n, ast.ClassDef) for n in tree.body):
         return tree
@@ -2453,6 +2455,10 @@ def desugar(tree):
     tree.body = imports + head + generated + rest
     STATE['used'] = True
     STATE['parents'] = {c: classes[c].base for c in order if classes[c].base}
+    # A class of a helper file is that module's, as in the Previewer:
+    # <helpers.Task object at 0x...>, not <__main__.Task ...>.
+    STATE['modules'] = {c: os.path.splitext(classes[c].node._apkpy_file)[0]
+                        for c in order if getattr(classes[c].node, '_apkpy_file', '')}
     ast.fix_missing_locations(tree)
     return tree
 
@@ -2629,6 +2635,8 @@ def objects_java(package):
     """ApkpyObjects.java: the fields of every object, by the text the object is."""
     parents = "".join('        PARENTS.put("%s", "%s");\n' % (c, p)
                       for c, p in sorted(STATE['parents'].items()))
+    parents += "".join('        MODULES.put("%s", "%s");\n' % (c, m)
+                       for c, m in sorted(STATE['modules'].items()))
     return '''package %(package)s;
 
 import java.util.HashMap;
@@ -2641,6 +2649,8 @@ public final class ApkpyObjects {
     private static final HashMap<String, HashMap<String, String>> FIELDS = new HashMap<>();
     private static final HashMap<String, String> CLASSES = new HashMap<>();
     private static final HashMap<String, String> PARENTS = new HashMap<>();
+    /** The module of a class that came from a helper file; __main__ otherwise. */
+    private static final HashMap<String, String> MODULES = new HashMap<>();
     private static long next = 0x7f3a5c000000L;
 
     static {
@@ -2650,7 +2660,8 @@ public final class ApkpyObjects {
 
     public static synchronized String create(String cls) {
         next += 0x40;
-        String handle = "<__main__." + cls + " object at 0x" + Long.toHexString(next) + ">";
+        String module = MODULES.containsKey(cls) ? MODULES.get(cls) : "__main__";
+        String handle = "<" + module + "." + cls + " object at 0x" + Long.toHexString(next) + ">";
         FIELDS.put(handle, new HashMap<String, String>());
         CLASSES.put(handle, cls);
         return handle;

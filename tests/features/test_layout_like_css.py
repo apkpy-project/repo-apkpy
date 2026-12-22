@@ -147,6 +147,60 @@ class AnAbsoluteBoxIsAsWideAsItsContent(unittest.TestCase):
         self.assertFalse(ui._shrinks_to_fit({'right': '12px'}))
 
 
+class AnAbsoluteLabelSitsAtItsOffsets(unittest.TestCase):
+
+    def test_no_column_indent_on_top_of_left(self):
+        # Words over a picture: "Chill" at left: 16px sat 32dp in on the
+        # phone, the column's 16dp indent added to its offset, and 16px in
+        # the Previewer.
+        body = ('home = Screen(id="home")\ntile = container(id="tile", screen=home)\n'
+                'image("art.png", id="art", parent=tile, describe="")\n'
+                'label("Chill", id="name", parent=tile)\n'
+                'label("Below", id="below", screen=home)\n')
+        css = ('tile { position: relative; height: 104px; }\n'
+               'art { width: 100%; height: 100%; object-fit: cover; }\n'
+               'name { position: absolute; left: 16px; top: 14px; }')
+        layout = _build(body, css)['res/layout/activity_screen_home.xml']
+        name = layout[layout.rfind('<TextView', 0, layout.index('"Chill"')):]
+        name = name.split('/>', 1)[0]
+        self.assertIn('position=absolute;top=14px;left=16px', name)
+        self.assertNotIn('paddingLeft', name)
+        self.assertIn('android:layout_width="wrap_content"', name)
+        # A label in the column still has its indent.
+        below = layout[layout.rfind('<TextView', 0, layout.index('"Below"')):]
+        self.assertIn('android:paddingLeft="16dp"', below.split('/>', 1)[0])
+
+
+class ASwitchInARowIsItsOwnSize(unittest.TestCase):
+
+    def _switch(self, body, css=''):
+        layout = _build(body, css)['res/layout/activity_screen_home.xml']
+        start = layout.index('<androidx.appcompat.widget.SwitchCompat')
+        return layout[start:layout.index('/>', start)]
+
+    def test_beside_a_label_it_leaves_the_label_one_line(self):
+        # "Audio cues" went onto two lines on the phone: the switch was
+        # match_parent and took the row. In CSS and the Previewer it is as
+        # wide as its thumb.
+        body = ('home = Screen(id="home")\nrow = container(id="row", screen=home)\n'
+                'label("Audio cues", id="name", parent=row)\n'
+                'container(id="spacer", parent=row)\n'
+                'inputs("", type="switch", id="on", parent=row)\n')
+        css = ('row { display: flex; flex-direction: row; align-items: center; }\n'
+               'spacer { flex-grow: 1; }')
+        self.assertIn('android:layout_width="wrap_content"', self._switch(body, css))
+
+    def test_in_a_column_it_still_takes_the_width(self):
+        body = 'home = Screen(id="home")\ninputs("Private account", type="switch", screen=home)\n'
+        self.assertIn('android:layout_width="match_parent"', self._switch(body))
+
+    def test_a_width_is_kept(self):
+        body = ('home = Screen(id="home")\nrow = container(id="row", screen=home)\n'
+                'inputs("", type="switch", id="on", parent=row)\n')
+        css = 'row { display: flex; flex-direction: row; }\non { width: 80px; }'
+        self.assertIn('android:layout_width="80dp"', self._switch(body, css))
+
+
 class AlignSelfOnAScreensChild(unittest.TestCase):
 
     def test_my_bubble_goes_right(self):

@@ -366,3 +366,89 @@ def test_deflect_is_read_with_its_angle(project):
     actions = scene["entities"][0]["components"][2]["actions"]
     assert actions[0]["do"] == "deflect" and actions[0]["angle"] == 45
     assert actions[1]["do"] == "deflect" and actions[1]["target"] == "other"
+
+
+def test_health_shooter_talk_icons_and_their_actions_reach_the_bundle(project):
+    model = read(project, """
+        star = assets.image("assets/star.png")
+        boom = assets.sound("assets/pop.wav")
+
+        @prefab
+        def bullet():
+            return Entity("bullet", Shape(size=(4, 4)), Collider(size=(4, 4), trigger=True),
+                          OnCollide("enemy", damage(2), destroy()), tags=["bullet"])
+
+        s = game.scene("main")
+        s.add(Entity("hero", Health(5, var="lives", on_hurt=[sound(boom)], on_death=[exit_game({"result": "lose"})]),
+                     Shooter(bullet(), every=0.3, aim="enemy", range=120, sound=boom),
+                     OnCollide("lava", heal(target="self"), store_max("best", "score"), checkpoint(), again=0.5)))
+        s.add(Entity("ana", Sprite(star), Talk(["Hi!", "Bye."], start="near", on_end=[var_add("keys")]),
+                     Follow(tag="player", range=60)))
+        s.add(Entity("hearts", Icons("lives", star, max=3, empty=star)), ui=True)
+    """)
+    bundle.write(model, Project(str(project)))
+    scene = json.loads((project / "build" / "apkpygame" / "bundle" / "scenes" / "main.json").read_text())
+    hero, ana, hearts = scene["entities"]
+    health, shooter, lava = hero["components"]
+    assert health == {"type": "Health", "hp": 5, "var": "lives", "on_hurt": [{"do": "sound", "sound": "assets/pop.wav"}],
+                      "on_death": [{"do": "exit", "result": {"result": "lose"}}]}
+    assert shooter["bullet"]["name"] == "bullet" and shooter["aim"] == "enemy" and shooter["sound"] == "assets/pop.wav"
+    assert shooter["bullet"]["components"][2]["actions"][0] == {"do": "damage", "amount": 2}
+    assert lava["again"] == 0.5
+    assert [a["do"] for a in lava["actions"]] == ["heal", "store_max", "checkpoint"]
+    assert lava["actions"][0]["target"] == "self" and lava["actions"][1] == {"do": "store_max", "key": "best", "var": "score"}
+    talk, follow = ana["components"][1:]
+    assert talk["lines"] == ["Hi!", "Bye."] and talk["start"] == "near" and talk["on_end"][0]["do"] == "var_add"
+    assert follow["range"] == 60
+    icons = hearts["components"][0]
+    assert icons["var"] == "lives" and icons["image"] == "assets/star.png" and icons["empty"] == "assets/star.png"
+    assert "region" not in icons                         # a whole image: the engine takes all of it
+
+
+def test_icons_take_frames_of_a_sheet(project):
+    model = read(project, """
+        hearts = assets.sheet("assets/star.png", frame=(8, 8))
+        s = game.scene("main")
+        s.add(Entity("hearts", Icons("lives", hearts, frame=1, empty=hearts, empty_frame=2)), ui=True)
+    """)
+    bundle.write(model, Project(str(project)))
+    scene = json.loads((project / "build" / "apkpygame" / "bundle" / "scenes" / "main.json").read_text())
+    icons = scene["entities"][0]["components"][0]
+    assert icons["region"] == [8, 0, 8, 8] and icons["empty_region"] == [16, 0, 8, 8]
+    assert "frame" not in icons and "empty_frame" not in icons
+
+
+@pytest.mark.parametrize("body, code", [
+    ('s = game.scene("main")\ns.add(Entity("a", Talk("Hello")))\n', "G1205"),          # lines is a list
+    ('s = game.scene("main")\ns.add(Entity("a", Talk(["Hi"], start="later")))\n', "G1205"),
+    ('s = game.scene("main")\ns.add(Entity("a", Shooter()))\n', "G1206"),               # what does it fire?
+    ('s = game.scene("main")\ns.add(Entity("a", Shooter(Shape())))\n', "G1205"),        # an entity, not a component
+    ('s = game.scene("main")\ns.add(Entity("a", Health(on_death=destroy())))\n', "G1205"),
+    ('s = game.scene("main")\ns.add(Entity("a", OnCollide("x", store_max("best"))))\n', "G1206"),
+    ('star = assets.image("assets/star.png")\ns = game.scene("main")\ns.add(Entity("a", Icons("lives", star, frame=1)))\n',
+     "G1205"),                                                                               # frame= needs a sheet
+])
+def test_systems_refusals(project, body, code):
+    fails(project, body, code)
+
+
+def test_an_object_named_like_an_action_that_uses_it_is_refused_not_a_recursion(project):
+    e = fails(project, """
+        @prefab
+        def checkpoint():
+            return Entity("flag", Collider(trigger=True), OnCollide("player", checkpoint()))
+        s = game.scene("main")
+        s.add(checkpoint())
+    """, "G1212")
+    assert "checkpoint() uses itself" in str(e) and "ApkPy's own" in str(e)
+
+
+def test_an_object_named_like_an_action_it_does_not_use_still_reads(project):
+    model = read(project, """
+        @prefab
+        def heal():
+            return Entity("potion", Collider(trigger=True), OnCollide("player", var_add("lives"), destroy()))
+        s = game.scene("main")
+        s.add(heal())
+    """)
+    assert model.scenes[0].entities[0].name == "potion"

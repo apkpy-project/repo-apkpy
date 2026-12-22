@@ -10,6 +10,466 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.16.0] - 2026-12-22
+
+Components animate, a picture flies from one screen to the next, and lists and
+charts arrive. Every app is on Material 3, with one colour for the whole
+palette, liquid glass and any family of Google Fonts. `apkpy translate` brings
+the functions of a Python module into an app, each one checked against CPython.
+The Studio places a game's things with the mouse.
+Notes: [releases/1.16.0.md](releases/1.16.0.md).
+
+### Added
+
+- **`apkpy translate <module>`.** Point it at a module written in Python and it
+  writes the parts ApkPy translates into `<module>_apkpy.py`, beside your app:
+  `import statistics_apkpy as statistics`. Each function is taken out with what
+  it reads, called with the arguments the module's own tests use, run on the
+  desktop JVM and compared with CPython; only what gives the same answers is
+  kept, and each of the others gets one line saying why. Across 43 standard
+  modules, 49 functions came out the same, among them `bisect`'s searches,
+  `calendar.isleap`, `statistics`'s medians and 23 of `operator`'s.
+  The Java runs with Android's own org.json, fetched once from Maven Central
+  (18 KB, checked by its SHA-1) into `~/.apkpy/translate/`.
+- **A helper file may work a value out** (`_half = half`, `LOW, HIGH = LIMITS`),
+  as the standard library writes its modules, and only what the app reaches
+  is translated: a function of a helper the app never calls no longer stops
+  the build.
+
+- **Your Python now runs on real Java types where the compiler can prove them.**
+  Lists, dicts, counters and decimals built in a loop are real lists, dicts,
+  `long`s and `double`s in the generated Java, and so are lists and dicts kept
+  in `self.` or at the top of the file. Adding to a list no longer rewrites the
+  whole list: 20,000 appends went from more than 25 seconds to about 15 ms on a
+  desktop JVM. Anything the compiler cannot prove keeps working as before.
+- **Material 3 for every app.** The theme is `Theme.Material3`, on Material
+  1.12.0: pill buttons 40dp tall, labels written as you wrote them, and the
+  bars on Material's surfaces.
+- **`Theme(seed="#3B6CF6")`.** One colour gives the whole palette, light and
+  dark, with Material's own algorithm. `scheme=` picks `tonal_spot`, `vibrant`,
+  `expressive`, `neutral`, `fidelity` or `monochrome`, and every role has a
+  token: `var(--primary-container)`, `var(--surface-container-high)`...
+- **`Theme(dynamic=True)`: Material You.** On Android 12 and later the app takes
+  its colours from the phone's wallpaper; a colour you named stays yours. In
+  the Previewer, `Ctrl+Shift+W` tries another wallpaper.
+- **Material's fifteen text styles.** `label("Hi", variant="display_large")`
+  down to `label_small`, and `var(--title-lg)` in a stylesheet. Weights between
+  regular and bold (`font-weight: 500`) now reach the phone.
+- **`Theme(shape=)` and Material's corners.** `sharp`, `soft`, `standard` or
+  `round` for the whole app, and `var(--radius-xs)` to `var(--radius-full)`.
+- **`font(google="Inter")`.** Any family of Google Fonts by its name, fetched
+  the first time from one fixed commit, checked against the size and SHA-1 on
+  ApkPy's list, and kept in `~/.apkpy/fonts`. `weights=[300, 600]` and
+  `italic=True` choose what comes; the family's licence goes into the APK.
+- **Every weight from 100 to 900, in your own typeface too.** `font()` takes
+  `light=`, `medium=` and `semibold=` files beside `regular=` and `bold=`, and
+  `font-weight: 500` picks the medium on both sides.
+- **The app's typeface reaches everything.** With `Theme(font_family=)`, the
+  labels of a `bottom_nav`, tabs, the rows of a list, dialogs and buttons (in
+  the family's medium) are in it as well.
+- **Material Symbols.** `icon="rounded:favorite"`, in `outlined`, `rounded` or
+  `sharp` and filled or not, or `Theme(icons="rounded")` for every icon of the
+  app. Each one is fetched once and kept in `~/.apkpy/icons`; `icons.search()`
+  finds them too. With no network, one line says which are missing and ApkPy's
+  own icons stand in.
+- **A container or card with `on_click` shows it is pressed.** Material's state
+  layer, its text colour at 12%: a ripple inside its corners on the phone, the
+  same colour in the Previewer. A `pressed-color` or `:pressed` block of your
+  own takes its place, and `press: none` shows nothing.
+- **`elevation: 0` to `5`.** Material's levels, as a shadow and the surface of
+  that height, so they follow night mode and the wallpaper.
+- **`comp.animate(...)`.** Any component moves from where it is to the values
+  it is given: `opacity`, `x`, `y`, `scale`, `rotate`, `background` and `color`,
+  with `duration=`, `curve=`, `delay=`, `loop=`, `reverse=` and `then=`.
+  `card.animate(x=60, rotate=8, scale=1.1, curve="spring")`. On the phone it
+  is one native animator; in the Previewer the same values move on the same
+  clock.
+- **Gestures:** `fade_in()`, `fade_out()`, `pop()`, `pulse()` and `shake()` (a
+  field with a mistake), and `stop_animation()`.
+- **Curves:** Material 3's `standard`, `emphasized`, `emphasized_decelerate`,
+  `emphasized_accelerate`, `decelerate` and `accelerate`; `overshoot`,
+  `bounce` and `spring`; the CSS words (`ease-out`...) and
+  `cubic-bezier(x1, y1, x2, y2)`. The phone and the Previewer work each one
+  out the same way, to the sixth decimal.
+- **`@keyframes`, as in CSS.** Any number of stops (`0%, 100%`, `37.5%`),
+  `transform: translate() scale() rotate()`, colours, and the `animation`
+  shorthand with `animation-delay`, `-iteration-count` (`infinite` too),
+  `-direction` (`alternate`...), `-timing-function` and `-fill-mode`, on
+  every component. Before, only `from`/`to` played, once, and a picture or a
+  box with an animation did nothing on the phone.
+- **`transition:` on `set_state()`.** `transition: background-color 200ms` in
+  a component's block and a chosen card changes colour gradually instead of
+  at once, on both sides.
+- **Charts and progress bars move.** `chart.set_items()`, `set_value()` and
+  `progress.set_value()` move the bars, points, slices and rings from where
+  they are to the new numbers, and a chart grows when its screen opens. The
+  axis is the new one at once; the ring's percentage counts with it.
+- **`label.count_to(1234, suffix=" steps")`.** The number a label shows
+  counts to a new one, with as many decimals as the target has, in the
+  theme's motion (`duration=` says otherwise). `set_state()` leaves it
+  counting; `stop_animation()` stops it.
+- **`comp.disable()` and `comp.enable()`.** A component, and everything inside
+  it, stops answering taps and keys. It is drawn at 38% opacity, or as its
+  `:disabled` block says (background, border, text colour, opacity), on both
+  sides, from any screen.
+- **`:pressed`, `:focus` and `:disabled` in the stylesheet.**
+  `card:pressed { background-color: ... }` is the colour of a box or card
+  while it is pressed, `inputs:focus { border-color: ... }` a field's border
+  while it has the keyboard.
+- **`label.set_value(text, animate="fade")` and `image.set_src(path,
+  animate="scale")`.** The old content leaves and the new one arrives, by
+  `fade`, `slide_up` or `scale`, in the theme's motion (`duration=` says
+  otherwise).
+- **`press: scale` on the phone.** It was only in the Previewer; a pressed
+  component now shrinks to 97% and comes back on both sides.
+- **`haptic: tick`** gives a light tick when a component is pressed.
+- **Lists that move: `virtual_collection(appear="rise", stagger=40)`.** The
+  rows arrive one after the other when the list first has rows (`rise`,
+  `fade` or `scale`). After that a row added arrives, a row removed fades and
+  the others close the gap, on both sides.
+- **`expander("Title")`.** A title that opens and closes what is under it,
+  with the height moving. `expand()`, `collapse()`, `toggle()` and
+  `expanded=True`; `#id` styles the box and `#id_body` the part that opens.
+  On the phone it stays as it was when the screen rotates, and TalkBack says
+  whether it is open.
+- **`Theme(motion="none")` reaches everything.** The shimmer, the skeleton,
+  the bottom sheet and the image zoom now stand still with it, on both sides.
+- **Eight screen transitions.** `transition=` takes `slide`, `slide_up`,
+  `fade`, `fade_through`, `zoom`, `shared_x`, `shared_y` and `shared_z`, on the
+  phone and in the Previewer. `Theme(transition=)` sets one for the whole app,
+  and Back plays it in reverse, from `back()`, the Back button or the gesture.
+- **Hero elements.** The same `hero="name"` on an `image`, `avatar`, `card` or
+  `container` on two screens flies it from one place to the other, and home
+  again on Back. In a list, the row you tap is the one that flies.
+
+#### Games
+
+- **Ready behaviours in the Studio.** On an object's page, "Add a ready
+  behaviour..." gives it a whole behaviour in one click: runs and jumps, walks
+  seen from above, walks back and forth, chases you, shoots at you, shoots
+  with a button, a coin, a life, spikes, a key, a door that needs it, a
+  checkpoint, the end of the level, a character that talks, hearts for the
+  lives. Only what the object lacks is added, and the page says what was
+  written. "New ready object..." makes a new object from one and puts it in
+  the first scene. What a behaviour needs comes with it: a picture and sounds
+  to start from, the bullet it fires, the button on the screen, the variables
+  it counts. Ctrl+Z takes it all back in one go.
+- **`Health(3)`, with the actions `damage()` and `heal()`.** An object with
+  points to lose: it blinks after a hit and nothing hurts it for half a
+  second, `on_hurt=` and `on_death=` run on a hit and at zero, and
+  `var="lives"` keeps its points in a variable.
+- **`Shooter(bullet())`.** Fires copies of a prefab every moment, while a key
+  or an on-screen button is held, or at the player when it comes in range.
+  `face=True` fires the way the sprite looks.
+- **`Talk(["line", "line"])`.** A character that says its lines in a box at
+  the bottom, letter by letter, while the world waits; on a tap, when the
+  player comes close, or as the scene starts.
+- **`Icons("lives", heart)`.** One picture per point of a variable, and an
+  empty one for each that is lost.
+- **`checkpoint()`, `store_max()`, `OnCollide(..., again=0.6)`,
+  `Follow(range=)`.** Where `respawn()` brings the player back, the best
+  score kept, spikes that hurt again while you stand on them, and an enemy
+  that wakes up when you come close.
+- **`Game(seed=0)` makes each game different.** Waves and `random` change
+  every time the game starts, and a game brought back after Android closed
+  it goes on with the same ones. Any other seed, 1 by default, still gives
+  the same game each time.
+- **A new example, `examples/games/cave`.** Lantern Cave: hearts for the
+  lives, bats that wake up when you come close, a turret, spikes, a
+  checkpoint, a key that opens the door, a friend who talks, and the lantern
+  at the end. It is made only
+  of these components, so the Studio changes every part of it.
+- **The Studio writes long lines the way you would.** A component too long
+  for its line is broken at its arguments, and `Game(...)` grows onto a
+  second line when the variables no longer fit.
+- **Hits you can feel: `shake()`, `flash()`, `slow_motion()` and
+  `vibrate()`.** Four actions for any list of actions, and the same four
+  for scripts (`game.shake(4)`). The world shakes and the interface stays
+  still; the flash fades out; slow motion slows physics, timers and
+  animations, not the finger. The app asks for the `VIBRATE` permission only
+  when the game vibrates.
+- **`Parallax(image, factor=0.5)`.** A background that moves slower than the
+  camera (far hills), stays on the screen (`factor=0`, a sky), or repeats as
+  a floor under the world (`factor=1`).
+- **`Joystick()`, tilt and swipes.** A stick on the screen that the
+  controllers read with every speed in between;
+  `TopDownController(input="tilt")` to roll by tilting the phone (the arrows
+  on a PC); `OnSwipe("up", ...)` for a swipe across the screen. Scripts read
+  the tilt with `input.tilt_x()`.
+- **Full-screen games keep their buttons in the corners.**
+  `scene.add(..., ui=True, anchor="bottom-right")`: with
+  `Game(scale="expand")` a longer phone shows more of the world, and the
+  buttons stay in their corners. The Studio writes the anchor for the
+  buttons it puts on the screen. Lantern Cave fills the screen this way.
+- **A new example, `examples/games/marble`.** Marble Garden: tilt the phone
+  to roll a marble to eight gems, a stick for the thumb, thorns that shake
+  the screen, and a swipe to start.
+- **The Studio places things with the mouse.** The Scenes page opens on
+  **Layout**: the scene as a phone shows it when it opens, drawn by the
+  engine itself. Drag a thing to move it (its `at=(x, y)` is written, and
+  Ctrl+Z puts it back), with a grid and guides that line it up with the
+  others and the screen's edges and middle. Drag an object from the list to
+  add it, in the world or on the screen in the corner it is nearest to. See
+  it on a tall phone, a 16:9 one, a tablet or the game's own size, or the
+  whole world, zoomed out, with the part the phone shows first. The settings
+  are in the **Settings** tab, as before.
+- **Testing a game in the Studio's Play page.** Pause it, move it on one
+  step at a time, play it at half or a quarter of its speed, and draw its
+  colliders and solid tiles over it. The game's variables show on the right
+  as they change; double-click one to change it while the game runs. With
+  **Start again when saved**, saving any file of the game (in the Studio or
+  in another editor) builds it and starts it again.
+- **Glass.** `glass: liquid`, `clear` or `frosted` on a container, a card or
+  the bottom bar shows what is behind it blurred, with its colours deepened,
+  its curved edge bending what lies just outside it like a lens, and a light
+  on the rim; `background-color` is the tint. `backdrop-filter: blur()
+  saturate()` is the blur and the colour on their own, as in a browser. On the
+  phone the blur needs Android 12 and the edge Android 13, and older phones
+  show the tint more strongly; the Previewer draws the same glass from what
+  it shows behind the box. A glass bottom bar floats, with the content running
+  on under it. An unknown kind is `U2058`.
+- **Glass moves.** Held, glass swells a little on a spring, with a light under
+  the finger and a brighter rim; `press: scale` keeps the light without the
+  swell and `press: none` keeps it still. A clear button inside leaves the
+  press to the glass instead of filling with a colour of its own. On a glass
+  bottom bar the chosen tab is a drop of glass that slides and stretches to
+  the next tab, lifts under a finger and follows it along the bar. A glass
+  shown again after `hide()` comes in as its blur builds up.
+  `Theme(motion="none")` and the phone's animation setting turn it all off.
+  The Previewer shows the light, the rim, the drop and the coming in.
+
+### Changed
+
+- **`Game(debug=True)` outlines the solid tiles too.** Over the colliders, a
+  tile map's solid tiles are drawn as boxes, a block of ground as one box,
+  only those in sight. Its line (frames per second, things, step) was written
+  over the game's HUD; it is now in the bottom left corner, on a dark band.
+- **The tabs of a bottom bar share one Activity, and switching is quick.**
+  Each tab was an Activity with a bar of its own: the first visit to a tab
+  made a window and a new bar, and every later one was a window brought
+  forward. Now the bar is made once and the tabs are pages of one window. On
+  an emulator, from the tap to the frame, a first visit went from about
+  955 ms to 370 ms and going back to a tab from about 480 ms to 120 ms. A
+  tab keeps its scroll, what was typed in it and its choices while another
+  is shown, as before. Back walks the tabs visited, the way the Previewer
+  does. Nothing changes in the code of an app: `navigate()`, `lifecycle()`,
+  notifications that open a tab, permissions and results reach the tab that
+  asked. An app whose tabs sit beside a `drawer()`, are held in different
+  orientations, or use what follows a screen of its own (`timer`, `network`,
+  `display`, `app_lock`, ads, NFC, sign-in, a wallpaper, `native.use()`)
+  keeps an Activity per tab.
+
+- **`apkpy run` makes an APK the phone runs at full speed.** It was
+  debuggable, and Android runs a debuggable app's code in a slower mode made
+  for a debugger: the same app opened in about two thirds of the time once
+  that was off. It is still the quick debug build, signed with the debug key.
+  `apkpy run --debuggable` keeps the old one, for a debugger, a WebView
+  inspected from Chrome or a proxy with pinned certificates.
+
+### Fixed
+
+- **Words on a gradient screen showed as plain boxes in the Previewer** when
+  the app had a glass bottom bar. The bar's first picture of the window came
+  before every label was laid out, and from then on half the labels were
+  measured while the other half were painted, pass after pass, without end.
+  A label is measured again only when its words, letter or size change.
+- **A label placed with `position: absolute` sat 16dp further in on the
+  phone.** The indent a label gets in a column was added to its `left`. It is
+  where `left` and `top` put it now, as in the Previewer.
+- **`font-weight: 700` was not bold to the contrast check.** Only `bold` was,
+  so 20sp text at 700 was held to body text's 4.5:1 instead of large text's
+  3:1. Any weight of 700 or more counts now.
+- **A call to a name nothing makes built without a word.** `switch(True, ...)`
+  or `lable("Hi")` at the top of the file was left out of the phone's app,
+  while the Previewer stopped with NameError. The build stops now with the
+  same E1201, and names the ApkPy call when there is one
+  (`inputs("", type="switch")`, `label`).
+- **`animate(..., reverse=True)` without `loop=True` did nothing.** A card
+  told to bounce went to `scale=1.1` and stayed there. On its own, `reverse`
+  now goes there and comes back once; with `loop`, every second pass goes
+  back, as before. Same on the phone and in the Previewer.
+- **A component that grew or moved on the phone was clipped by its parent.**
+  A full-width card at `scale=1.1` lost its round corners and its padding to
+  the screen's padding, while the Previewer showed it whole. It paints past
+  its parents now, as a CSS `transform` does, up to the first one that
+  scrolls.
+- **A switch in a row took the whole row on the phone.** Beside a label
+  ("Audio cues", a spacer, the switch) it was as wide as the row and pushed
+  the label onto two lines, while the Previewer drew it at its own size. In
+  a row it is as wide as its thumb now, as in CSS; in a column it still
+  takes the width, and a `width` is kept.
+- **A bar chart with a large `border-radius` drew nothing in the Previewer.**
+  Twelve narrow bars under `border-radius: 24px` stopped the drawing halfway,
+  axis and all. The corners are rounded as far as the bars allow, as on the
+  phone.
+
+- **What scrolled went on under the status bar** on a screen with a floating
+  bottom bar, a card with a shadow and no app bar. The bar opens the scroll's
+  padding so the content can run on under it, and the shadow opened the
+  screen's own clipping: with both, nothing held the content in at the top.
+  The screen keeps its clipping now; shadows still show.
+- **The default colour of a `ScrollList`'s bar read as a pale yellow.** The
+  documentation and the Studio showed `"#ffffff80"`, but colours have their
+  alpha first: it is `"#80ffffff"`, the half-white the engine draws.
+- **The Studio showed a colour with alpha as another colour.** The swatch of
+  `"#60e04040"` (a red, a third strong) was green: it read the first six
+  digits. It shows the red now, and picking a new colour keeps the alpha.
+- **Tilting the phone towards you hardly moved anything.** A phone held up
+  in a hand is already near standing, and the tilt was read as gravity along
+  the screen, which barely grows past 60 degrees: in Marble Garden the
+  marble rolled up and sideways, but hardly down. The tilt is now read as
+  angles, the same 25 degrees for all the way in every direction, however
+  the phone is held.
+- **The picture of a `Shape` with alpha showed another colour.** The Studio
+  read `"#80e04040"` as its first six digits; it shows the red the engine
+  draws now, and the background through it.
+- **A scene's objects showed as "Entity".** In the Scenes page, an object
+  put in the scene from its `@prefab` (`garden.add(hedge(40, 20))`) had no
+  name and offered to change it as if it were written there. It shows its
+  name now, and which object it is.
+
+- **An object named like one of ApkPy's functions crashed the build** when
+  it used that function (an object called `spawn` with `spawn(...)` inside).
+  The build now says so (G1212), and the Studio no longer lets an object, an
+  asset or a scene take one of ApkPy's names.
+- **The Studio's Objects page closed with an error** on an object whose
+  actions hold a name, such as `on_death=[LOSE]`. The name is shown as it is
+  written.
+- **Going to another object or scene showed an empty page.** This happened
+  from a problem, from "used by" or after a new ready object, and the page
+  kept the last one's scroll. It now starts at the top.
+- **A character's lines broke at their commas in the Studio.** `Talk` lines
+  were edited as a comma-separated list. They are now written one per line.
+
+- **Filled cards, plain lists and switches ignored night mode and the
+  wallpaper's colours.** They now read the theme's roles.
+- **A pressed row or button showed the light palette's shade in night mode.**
+  It is Material's state layer over the component's own colour. A
+  `pressed-color` you wrote stays yours.
+- **`alert()` and `confirm()` were the old square dialogs.** They are Material's.
+- **The snackbar covered the bottom bar.** It sits above it, as in the Previewer.
+- **A pale strip under the bottom bar.** On a screen with an `app_bar()` too,
+  the space for the gesture line was left twice, the second time in the
+  screen's colour. The bar's colour runs to the edge. On older phones the
+  system's own bar takes the same colour.
+- **Bars and cards were tinted on the phone.** Material mixed the primary
+  colour into them, so a white surface beside an orange primary came out pink.
+  The colour you write is the one drawn, as in the Previewer.
+- **A list row after another component was pushed to the right** on the phone,
+  past the edge of the column. It lines up with the rest.
+- **Checkboxes and radio buttons sat in the middle of the screen** on the phone.
+  They start at the column's edge, as in the Previewer, and `align-items` still
+  places them.
+- **The rows of a list had the screen's gap between them in the Previewer.**
+  They touch, as on the phone, and the gap goes around the list.
+- **A radio group was 16px further in than a checkbox** in the Previewer.
+- **An empty list or dict handed to a function was true.** `if xs:` took the
+  branch for a full one when the function also received another kind, was a
+  method, or got an item of a list. The text `"[]"` stays true, as in Python.
+- **A `0` handed to a function that also receives other kinds was true.**
+- **The bold of your own typeface showed as its regular in the Previewer**
+  when the bold file called itself by the family's name, as most do.
+- **A notification sound or a wallpaper in an exported Android project** was
+  written under `app/app/`, where the build does not look.
+- **A function of your own called `t` stopped the build.** It was read as the
+  translation lookup.
+- **A list with items passed beside another kind and then kept in a list became
+  text.** That call now stops the build and says why.
+- **A `card { }` block lost its background, corners, padding and shadow.** The
+  default card style sat above it. Filled and outlined cards still decide.
+- **The default card shadow was dark blue** on the phone. It is black.
+- **`t += v` in `for k, v in d.items()` glued text** (`6024` instead of `12`)
+  after an earlier `t += d[k]`. A number stays a number through a sum.
+- **`d["a.b"]` answered nothing.** A key with a dot is that key.
+- **A whole number passed to a method from a `for i in range()`** went into the
+  method's list as text: `['0', '1', '2']`.
+- **Screen transitions on Android 14 and later** are asked for by the screen
+  that opens, as those versions expect, and show the colour of the screen you
+  are going to instead of the theme's.
+- **An empty box with a `width`** was 1px wide in the Previewer. It is as wide
+  as it says, as on the phone.
+- **Python 3.8: whole-number keys read the wrong value.** On Python 3.8,
+  `v = d[k]` in an app whose dict keeps whole-number keys (new in 1.15.1)
+  was written as `d[""]`, and the phone read nothing, with no word said. The
+  part of the translator that finds those keys read Python without the
+  layer that gives every version the same tree; it goes through it now.
+- **Python 3.8: a value the top of the file works out was left undeclared.**
+  `FIRST = NAMES[0].title()` is worked out when the app is built; on Python
+  3.8 the working-out failed, the name was never declared and the Gradle
+  build stopped with "cannot find symbol".
+- **A top-of-file value only the running app knows, read by a function.**
+  `R = random.randint(1, 6)` or `X = compute()` at the top of the file, read
+  inside a function, was left out of the Java and the Gradle build stopped
+  with "cannot find symbol". It is refused now (`U2033`) with the line and
+  what to write: work the value out inside the function, or in a small
+  function that returns it.
+- **An animation named in a style for every label stopped the build.**
+  `label { animation-name: appear; }` -- the name from a type or a variant,
+  not from `#id` -- wrote Java that javac refused. It plays now, as in the
+  Previewer; `Theme(motion="none")` plays nothing on the phone either, and a
+  name no `@keyframes` defines is left out on both sides.
+- **A keyframe stop lost its last declaration** when it had no `;`
+  (`from { opacity: 0 }`), which CSS allows.
+- **`pressed-color` on a container or card did nothing in the Previewer.** It
+  shows now, as it did on the phone, which also fades it in the theme's press
+  time instead of changing at once.
+- **A rounded field with no `padding` hid its right border** in the Previewer.
+- **A list lost its changes when the phone turned.** A removed row came back
+  and added rows went away, while the app's variables carried on. A list keeps
+  its rows, its last-page state and what can still be undone across a
+  rotation.
+- **A list row with no picture showed a dark square in the Previewer.** The
+  phone leaves the space out, and now the Previewer does too.
+- **`inputs(on_change=fn)` with `def fn():`** stopped the build with a javac
+  error. It is refused now (`U2053`) with what to write: `def fn(text):`.
+- **Closing the Previewer while something was still due** printed `invalid
+  command name ..._refresh` in the terminal. Nothing the window scheduled
+  runs after it closes.
+- **Tabs and pictures move in the same time on both sides.** A `pager()`
+  slid for 250 ms on the phone and 144 ms in the Previewer, and a picture with
+  `fade_in` took 220 ms there and 176 ms here; both take the theme's motion
+  now, with the same curve.
+- **Python as the standard library writes it.** Each of these was found by
+  translating the standard library's own functions:
+  - A number parameter changed only by `y -= 1` was taken for a set, and
+    `y // 4` was refused.
+  - A helper's float parameters went into a returned tuple as text,
+    `('0.1', ...)`.
+  - `data = sorted(data)` as a function's first line made `str()` of its
+    answer show JSON, `[1,2,3]`.
+  - `key(x)` with `key=None`, and a function value called inside a
+    `background_job`, stopped the build with a javac error.
+  - `def f()` written twice, with `_f = f` between the two, called itself
+    until the app crashed. The first definition is kept, as in Python.
+  - A helper a job calls with a number refused `x * 2`.
+  - `f = a if n else b` stopped the build with a javac error.
+  - `d = f()`, with `f` a function kept in a value, made `str(d)` show
+    JSON.
+  - `first = f()` at the top of the file, read by a function, went to
+    javac and stopped there. It is refused with ApkPy's own message.
+  - An object of a class from a helper file showed `<__main__.Box object
+    at 0x...>` on the phone and `<shapes.Box object at 0x...>` in the
+    Previewer. It shows the module's name on both.
+  - A helper that changed an attribute while it loaded (`Box.size = 3`) was
+    refused as `"that name"`. The message names `Box.size` now.
+  - A whole float in a list, a tuple or a dict lost its `.0` on the phone:
+    `str([1.0, 2.5])` showed `[1, 2.5]` and `str({"x": 3.0})` showed
+    `{'x': 3}`. Read back, the item was an int: `sum([1.0, 2.0])` showed `3`
+    and `[0.0] * 3` was `[0, 0, 0]`.
+  - A parameter one call fills with an int and another with a float was read
+    as a float everywhere: `inc(3)` showed `4.0`, `[x]` held `3.0`,
+    `[inc(3)]` held `4.0`, and a sum over `[x, x]` stopped the app. It keeps
+    the kind each call gave it, and so does what the function answers.
+- The tests that compare an app's answers on the phone with CPython's run on
+  the CI for Python 3.8 to 3.14. The words of an error are CPython 3.13's;
+  the compatibility page says which ones other versions word differently.
+
+### Tests
+
+- 3,630 unit tests, 260 transpile checks and 370 game tests, all passing.
+
+---
+
 ## [1.15.1] - 2026-11-19
 
 A number is a condition and a dict keeps whole-number keys as numbers, as in

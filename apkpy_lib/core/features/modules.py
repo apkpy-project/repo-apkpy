@@ -80,6 +80,34 @@ def source_file(node):
     return getattr(node, "_apkpy_file", "") or ""
 
 
+def _target_names(target):
+    """The names an assignment target binds (``a`` or ``a, b``), or None when
+    it changes something else: an attribute, an item."""
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        names = []
+        for element in target.elts:
+            inner = _target_names(element.value if isinstance(element, ast.Starred)
+                                  else element)
+            if inner is None:
+                return None
+            names.extend(inner)
+        return names
+    return None
+
+
+def _target_text(target):
+    """``Flag.x`` or ``table[...]``, for a message about a target."""
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return "%s.%s" % (_target_text(target.value), target.attr)
+    if isinstance(target, ast.Subscript):
+        return "%s[...]" % _target_text(target.value)
+    return "that name"
+
+
 def _module_level_names(body):
     """Names a module body binds at the top level."""
     names = set()
@@ -88,8 +116,7 @@ def _module_level_names(body):
             names.add(node.name)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    names.add(target.id)
+                names.update(_target_names(target) or [])
     return names
 
 
@@ -129,21 +156,71 @@ def _local_import(node, base_dir):
     return None
 
 
+def _apkpy_names(body):
+    """The names a helper gives to ApkPy itself: what it imports from
+    apkpy_lib, and apkpy_lib under whatever name it imports it."""
+    names = set()
+    for node in body:
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "apkpy_lib":
+            names.update(a.asname or a.name for a in node.names)
+        elif isinstance(node, ast.Import):
+            names.update(a.asname or a.name.split(".")[0] for a in node.names
+                         if a.name.split(".")[0] == "apkpy_lib")
+    return names
+
+
+def _builds_with_apkpy(value, apkpy):
+    """True when *value* calls something of ApkPy's: a Screen, a Theme, a widget."""
+    for sub in ast.walk(value):
+        if not isinstance(sub, ast.Call):
+            continue
+        root = sub.func
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if isinstance(root, ast.Name) and root.id in apkpy:
+            return True
+    return False
+
+
 def _check_helper_body(body, file_name):
-    """A helper holds functions, classes and constants -- nothing that builds a screen."""
+    """A helper holds functions, classes and values -- nothing that builds a screen.
+
+    A value may be worked out (``PATTERN = re.compile(...)``, ``_f = f``), as
+    at the top of writehere.py: the standard library writes its modules like
+    that, and ``apkpy translate`` hands them over as helpers. What a helper
+    may not do is call ApkPy itself, because screens, themes and widgets are
+    read in the order writehere.py has them.
+    """
+    apkpy = _apkpy_names(body)
     for node in body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)):
             continue
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             continue                                    # docstring
         if isinstance(node, ast.Assign):
-            if isinstance(node.value, _CONSTANT_NODES) and all(
-                    isinstance(t, ast.Name) for t in node.targets):
+            binds_names = all(_target_names(t) is not None for t in node.targets)
+            if binds_names and (isinstance(node.value, _CONSTANT_NODES)
+                                or not _builds_with_apkpy(node.value, apkpy)):
                 continue
+            if not binds_names:
+                changed = next(_target_text(t) for t in node.targets
+                               if _target_names(t) is None)
+                _fail(
+                    'ApkPy cannot merge "%s = ..." from %s.' % (changed, file_name),
+                    node=node,
+                    cause="A helper module defines names. This line changes %s, "
+                          "something that already exists, while the module loads, "
+                          "and ApkPy merges definitions, not steps." % changed,
+                    received="%s = ..." % changed,
+                    suggestions=[
+                        "Do it inside a function, and call that function from "
+                        "writehere.py.",
+                    ],
+                    path=file_name,
+                )
             received = "a call" if isinstance(node.value, ast.Call) else \
                 type(node.value).__name__
-            name = next((t.id for t in node.targets
-                         if isinstance(t, ast.Name)), "that name")
+            name = next((n for t in node.targets for n in _target_names(t)), "that name")
             _fail(
                 'ApkPy cannot merge "%s" from %s.' % (name, file_name),
                 node=node,
@@ -292,6 +369,36 @@ def _merge_into(tree, base_dir, taken, files, owner):
     return definitions, rest, rewriters
 
 
+def _names_in(node):
+    return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
+
+
+def _reached(definitions, rest):
+    """The helper definitions the application reaches, in their order.
+
+    Python runs a helper's function only when something calls it, so one the
+    app never reaches is not translated either. A module written by ``apkpy
+    translate`` holds many functions, and one the app does not use must not
+    stop its build: operator's ``and_`` is ``a & b``, which only a call with
+    numbers lets ApkPy write. A statement that binds no name (an import)
+    always stays.
+    """
+    wanted = set()
+    for node in rest:
+        wanted |= _names_in(node)
+    binds = [_module_level_names([d]) for d in definitions]
+    kept = [not names for names in binds]
+    changed = True
+    while changed:
+        changed = False
+        for i, definition in enumerate(definitions):
+            if not kept[i] and binds[i] & wanted:
+                kept[i] = True
+                wanted |= _names_in(definition)
+                changed = True
+    return [d for d, keep in zip(definitions, kept) if keep]
+
+
 def merge(tree, base_dir):
     """Splice every ``import <sibling>`` into *tree*, and return it.
 
@@ -317,6 +424,10 @@ def merge(tree, base_dir):
     for rewriter in rewriters:
         rest = [rewriter.visit(node) for node in rest]
         definitions = [rewriter.visit(node) for node in definitions]
+
+    from .. import dead_methods
+    if not dead_methods.keeping_everything():
+        definitions = _reached(definitions, rest)
 
     tree.body = definitions + rest
     ast.fix_missing_locations(tree)

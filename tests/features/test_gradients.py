@@ -285,6 +285,49 @@ class ThePreviewer(unittest.TestCase):
         finally:
             root.destroy()
 
+    def test_labels_painted_in_different_passes_settle(self):
+        # A gradient screen with a glass bar: the first pass found one label
+        # laid out and the other not yet. Each pass then took the painted one
+        # off to measure it and painted the other, for ever, and screenshots
+        # caught the labels as plain boxes.
+        from PIL import Image
+        from apkpy_lib.features import gradient_under
+        root = _root()
+        try:
+            root.attributes("-alpha", 0.0)
+            root.geometry("300x120+-4000+-4000")
+            root.deiconify()
+            root.update()
+            panel = tk.Frame(root, bg="#123456", width=300, height=120)
+            panel.pack(fill="both", expand=True)
+            picture = Image.new("RGB", (300, 120), (200, 30, 90))
+            panel._apkpy_gradient_under = (panel, lambda: (picture, 0, 0), "#123456")
+            first = tk.Label(panel, text="Late Night Drive", bg="#123456")
+            first.pack()
+            second = tk.Label(panel, text="PLAYING FROM PLAYLIST", bg="#123456")
+            root.update()
+            gradient_under.paint(panel)
+            second.pack()
+            root.update()
+            for _ in range(3):
+                gradient_under.paint(panel)
+                root.update_idletasks()
+            for label in (first, second):
+                self.assertTrue(label._apkpy_under_state["painted"])
+                self.assertTrue(str(label.cget("image")))
+            self.assertFalse(panel.__dict__.get("_apkpy_gradient_pending"))
+
+            # New words still move the picture with them.
+            box = first._apkpy_under_state["box"]
+            first.configure(text="Late Night Drive, the long version")
+            gradient_under.paint(panel)
+            root.update_idletasks()
+            gradient_under.paint(panel)
+            self.assertTrue(first._apkpy_under_state["painted"])
+            self.assertNotEqual(first._apkpy_under_state["box"], box)
+        finally:
+            root.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

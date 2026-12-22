@@ -350,7 +350,9 @@ public final class ApkpyGestures extends ItemTouchHelper.Callback {
         this.leftIcon = left == null ? null : ContextCompat.getDrawable(list.getContext(), left.icon);
         words.setColor(0xFFFFFFFF);
         words.setTextSize(LABEL * list.getResources().getDisplayMetrics().scaledDensity);
-        words.setTypeface(Typeface.DEFAULT_BOLD);
+        // The app's typeface, which a new text has from the theme.
+        words.setTypeface(Typeface.create(
+                new android.widget.TextView(list.getContext()).getTypeface(), Typeface.BOLD));
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             // A phone with its own font draws every weight from one variable
             // file; only the weight axis makes it bold (see ApkpyChart).

@@ -1,4 +1,5 @@
 """The Java methods that reach the phone: uploads, installed apps, pickers, location, pictures."""
+from .... import motion
 from ...features import file_picker as file_picker_feature
 from ...features import biometrics as biometrics_feature
 from ...features import bluetooth as bluetooth_feature
@@ -619,10 +620,15 @@ class Device:
             lines.append("        float targetAlpha = image.getAlpha();")
             lines.append("        image.animate().cancel();")
             lines.append("        image.setImageBitmap(bitmap);")
-            lines.append("        if (fadeIn) {")
-            lines.append("            image.setAlpha(0f);")
-            lines.append("            image.animate().alpha(targetAlpha).setDuration(220L).start();")
-            lines.append("        }")
+            # The visibility moment and motion.py's curve, as the Previewer
+            # blends it in (it was 220 ms here against 176 ms there).
+            _fade_ms = motion.duration('visibility', self._theme_motion)
+            if _fade_ms > 0:
+                lines.append("        if (fadeIn) {")
+                lines.append("            image.setAlpha(0f);")
+                lines.append(f"            image.animate().alpha(targetAlpha).setDuration({_fade_ms}L)"
+                             ".setInterpolator(new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)).start();")
+                lines.append("        }")
             lines.append("    }")
 
         if any(c['comp_type'] == 'list_view' and c.get('rich') for c in self.all_comps_flat) and not self.scroll:

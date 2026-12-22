@@ -74,7 +74,7 @@ def _project_entries(
     )
     dependencies = [
         "implementation 'androidx.appcompat:appcompat:1.6.1'",
-        "implementation 'com.google.android.material:material:1.11.0'",
+        "implementation 'com.google.android.material:material:1.12.0'",
         "implementation 'androidx.constraintlayout:constraintlayout:2.1.4'",
     ]
     optional = (
@@ -121,6 +121,9 @@ def _project_entries(
             output = "app/src/main/" + relative
         elif relative == "AndroidManifest.xml":
             output = "app/src/main/AndroidManifest.xml"
+        elif relative.startswith("app/"):
+            # Already a place in the project: a sound or a licence in assets.
+            output = relative
         else:
             output = "app/" + relative
 

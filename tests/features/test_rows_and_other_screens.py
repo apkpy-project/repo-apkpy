@@ -100,9 +100,9 @@ class ATappedRowIsTheRow(unittest.TestCase):
 
     def test_rows_from_a_query_keep_every_column(self):
         refresh = _method(self.java, "void pythonCallback_refresh")
-        self.assertRegex(refresh, r"new org\.json\.JSONObject\(_jo_\w+\.toString\(\)\)")
+        self.assertRegex(refresh, r"new org\.json\.JSONObject\(ApkpyValues\.json\(_jo_\w+\)\)")
         self.assertRegex(refresh, r'_no_\w+\.put\("title", _t_\w+\);')
-        self.assertRegex(refresh, r"lst1_items\.add\(_no_\w+\.toString\(\)\);")
+        self.assertRegex(refresh, r"lst1_items\.add\(ApkpyValues\.json\(_no_\w+\)\);")
 
     def test_a_row_written_in_the_source_keeps_its_keys(self):
         added = re.findall(r"lst1_items\.add\((\".*?\")\);", self.java)
@@ -225,7 +225,7 @@ run(start_screen=home)
         publish = _method(self.home, "void pythonCallback_publish")
         # the list_view keeps the record, with the title and subtitle it shows
         self.assertIn('optString("name", "")', publish)
-        self.assertIn("_apkpyPend_items.add(_no_", publish)
+        self.assertIn("_apkpyPend_items.add(ApkpyValues.json(_no_", publish)
         self.assertIn('ApkpyPending.put("stats", "done:items", '
                       'String.valueOf(new org.json.JSONArray(_apkpyPend_items).toString()));', publish)
         self.assertIn('ApkpyPending.put("stats", "feed:items"', publish)

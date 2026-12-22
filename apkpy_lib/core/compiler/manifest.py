@@ -1,4 +1,5 @@
 """AndroidManifest.xml."""
+from ..features import tabs as tabs_feature
 from ..features import push as push_feature
 from ..features import native as native_feature
 from ..features import flashlight as flashlight_feature
@@ -22,7 +23,7 @@ def _permission_symbol(entry):
     return (name.rpartition('.')[2] or name).upper()
 
 
-def _generate_manifest(screen_ids, start_screen_id, package="com.apkpy.app", declared_permissions=None, needs_file_provider=False, bottom_nav_info=None, needs_media_service=False, needs_push=False, needs_location_service=False, auth=None, pinned=False, needs_flash=False, sensors_used=(), orientations=None):
+def _generate_manifest(screen_ids, start_screen_id, package="com.apkpy.app", declared_permissions=None, needs_file_provider=False, bottom_nav_info=None, needs_media_service=False, needs_push=False, needs_location_service=False, auth=None, pinned=False, needs_flash=False, sensors_used=(), orientations=None, tab_ids=None):
     """Gera o conteúdo do AndroidManifest.xml com todas as Activities, permissões e providers."""
     declared_permissions = declared_permissions or []
     lines = [
@@ -108,7 +109,14 @@ def _generate_manifest(screen_ids, start_screen_id, package="com.apkpy.app", dec
         '',
     ]
 
+    if tab_ids:
+        # The tabs of the bottom bar share one Activity; their old names are
+        # aliases of it, so whatever opened Screen_<id>Activity still does.
+        lines += tabs_feature.manifest_lines(
+            tab_ids, start_screen_id, (orientations or {}).get(tab_ids[0], ''))
     for sid in screen_ids:
+        if tab_ids and sid in tab_ids:
+            continue
         class_name = f"Screen_{sid}Activity"
         launch_mode = ' android:launchMode="singleTop"' if bottom_nav_info else ''
         # Screen(orientation=) / run(orientation=): which way up the screen is

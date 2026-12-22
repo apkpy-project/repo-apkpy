@@ -190,12 +190,36 @@ class BarReader:
         return overlay
 
     def _parse_font_call(self, call):
-        """font("Tiempos", regular="...", bold="...") at module level."""
+        """font("Tiempos", regular="...", bold="...") at module level, or
+        font(google="Inter", weights=[...], italic=True)."""
+        if self._kw_node(call.keywords, 'google') is not None:
+            from .... import google_fonts
+            given = {}
+            for name in ('google', 'weights', 'italic'):
+                node = self._kw_node(call.keywords, name)
+                if node is None:
+                    continue
+                try:
+                    given[name] = ast.literal_eval(node)
+                except ValueError:
+                    google_fonts.refuse(
+                        '%s= has to be written in the font() call.' % name,
+                        '%s=%s' % (name, ast.unparse(node) if hasattr(ast, 'unparse') else '...'))
+            files = [slot for slot in _fonts.KEYWORDS
+                     if slot != 'italic' and self._kw_node(call.keywords, slot) is not None]
+            if files:
+                google_fonts.refuse(
+                    'font(google=...) brings its own files, so %s= cannot be given too.'
+                    % files[0], '%s=...' % files[0])
+            google_fonts.declare(
+                self.fonts, self._first_arg(call, 'family'), given.get('google'),
+                given.get('weights'), given.get('italic', False))
+            return
         family = self._first_arg(call, 'family')
         if not family:
             return
         slots = {}
-        for slot in _fonts.SLOT_ORDER:
+        for slot in _fonts.KEYWORDS:
             value = self._kw(call.keywords, slot)
             if value:
                 slots[slot] = str(value)
@@ -224,14 +248,11 @@ class BarReader:
                 title='ApkPy cannot do this font slot',
                 message=str(exc),
                 cause=(
-                    'Four slots, because four is what both sides can address: '
-                    'Tk has a family plus bold and italic, and Android '
-                    'expresses the same four as fontWeight/fontStyle pairs. '
-                    'A "medium" would render on the phone and not on the '
-                    'desktop, which is the difference this project exists to '
-                    'avoid.'
+                    'font() takes a file for regular, light, medium, semibold '
+                    'and bold, and for the italic and the bold italic. A Google '
+                    'typeface brings every weight it has: font(google="Inter").'
                 ),
-                expected='regular, bold, italic or bold_italic',
+                expected=', '.join(_fonts.KEYWORDS),
                 received=repr(family),
                 suggestions=(
                     'Register the extra weight as its own family and name it '

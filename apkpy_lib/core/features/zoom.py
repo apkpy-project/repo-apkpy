@@ -615,13 +615,16 @@ public final class ApkpyZoom extends FrameLayout {
 '''
 
 
-def java_source(package):
+def java_source(package, preset=None):
+    from ... import motion
+    still = motion.is_disabled(preset)     # Theme(motion="none"): at once
     text = JAVA.replace('__PACKAGE__', package)
     for name, value in (
             ('MIN_ZOOM', rules.MIN_ZOOM), ('MAX_ZOOM', rules.MAX_ZOOM),
             ('DOUBLE_TAP', rules.DOUBLE_TAP), ('DISMISS', float(rules.DISMISS)),
             ('CLOSE_ICON', float(rules.CLOSE_ICON)), ('CLOSE_INSET', float(rules.CLOSE_INSET)),
             ('CLOSE', float(rules.CLOSE)),
-            ('OPEN_MS', rules.OPEN_MS), ('CLOSE_MS', rules.CLOSE_MS)):
+            ('OPEN_MS', 0 if still else rules.OPEN_MS),
+            ('CLOSE_MS', 0 if still else rules.CLOSE_MS)):
         text = text.replace('__%s__' % name, str(value))
     return text

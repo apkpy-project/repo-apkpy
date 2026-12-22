@@ -2,10 +2,10 @@
 
     python make_art.py
 
-Covers and orbs are soft gradients with blurred light and a little grain;
-the travel pictures are layered landscapes at a given hour; Onda's waves are
-layered sine curves; the category tiles are Material icons (the same
-catalogue the apps use) on a colour; the faces are initials on a gradient.
+Afterglow's covers and genre tiles are drawn in art_afterglow.py; the travel
+pictures are layered landscapes at a given hour; Onda's waves are layered
+sine curves; the category tiles are Material icons (the same catalogue the
+apps use) on a colour; the faces are initials on a gradient.
 Everything lands in art/. It needs Pillow and NumPy.
 """
 import math
@@ -84,47 +84,11 @@ def save(img, name, quality=88):
     return path
 
 
-# ── Afterglow: album covers ──────────────────────────────────────────────────
+# ── Afterglow: covers, the liked-songs cover, the genre tiles ──────────────
 
-COVERS = {
-    "cover_neon_tides": ("#140A2E", "#3B1B7A", ["#FF4FD8", "#6C5CFF", "#00E5FF"]),
-    "cover_soft_static": ("#1A0B12", "#5A1636", ["#FF7A59", "#FF3D7F", "#FFD166"]),
-    "cover_low_orbit": ("#04121F", "#0B3B5B", ["#2EE6D6", "#3D8BFF", "#C8F7FF"]),
-    "cover_paper_moon": ("#1B1206", "#5B3A10", ["#FFB347", "#FFE29A", "#FF6A3D"]),
-    "cover_glass_garden": ("#06150E", "#0E4A33", ["#4BE38B", "#B6FF6E", "#00C2A8"]),
-    "cover_velvet_hour": ("#12061E", "#40115E", ["#C86BFA", "#FF6FB5", "#7A5CFF"]),
-    "cover_city_lights": ("#0A0A14", "#24244A", ["#FFC857", "#FF5E78", "#5C7CFF"]),
-    "cover_after_rain": ("#071018", "#1C3A4F", ["#7FD3FF", "#B8A9FF", "#E0F7FF"]),
-}
+import art_afterglow  # noqa: E402
 
-
-def cover(name, base, mid, lights, size=480):
-    arr = linear((size, size), [(0, base), (1, mid)], angle=150)
-    for i, colour in enumerate(lights):
-        arr = glow(arr, random.uniform(0.15, 0.85), random.uniform(0.15, 0.85),
-                   random.uniform(0.35, 0.6), colour, strength=0.85)
-    img = to_image(arr).filter(ImageFilter.GaussianBlur(size // 40))
-    # one quiet shape, so a cover is a cover and not only a gradient
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    kind = sum(map(ord, name)) % 3
-    c = hexrgb(lights[0]) + (70,)
-    if kind == 0:
-        r = size * 0.22
-        d.ellipse((size / 2 - r, size / 2 - r, size / 2 + r, size / 2 + r), outline=(255, 255, 255, 120), width=3)
-    elif kind == 1:
-        for i in range(7):
-            y = size * (0.3 + i * 0.06)
-            d.line((size * 0.18, y, size * 0.82, y), fill=(255, 255, 255, 60 + i * 12), width=2)
-    else:
-        d.polygon([(size * 0.5, size * 0.24), (size * 0.78, size * 0.74), (size * 0.22, size * 0.74)],
-                  outline=(255, 255, 255, 110), width=3)
-    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
-    save(to_image(grain(np.asarray(img, np.float32), 6)), name + ".jpg")
-
-
-for key, (base, mid, lights) in COVERS.items():
-    cover(key, base, mid, lights)
+art_afterglow.covers(ART, RNG)
 
 
 # ── Northline: places at an hour of the day ─────────────────────────────────

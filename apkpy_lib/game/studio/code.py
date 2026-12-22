@@ -22,11 +22,12 @@ ASSET_KINDS = {"image": ("image", "sheet", "atlas"), "sound": ("sound", "music")
 SCRIPT_TYPES = {"float": "number", "int": "int", "str": "string", "bool": "bool", "Sound": "sound", "Image": "image",
                 "Prefab": "entity"}
 
-GROUPS = (("Look", ("Sprite", "Shape", "Text", "Canvas", "Animator", "Emitter", "Panel", "Bar", "Tween")),
+GROUPS = (("Look", ("Sprite", "Shape", "Text", "Canvas", "Animator", "Emitter", "Panel", "Bar", "Tween", "Parallax")),
           ("Move", ("Body", "Collider", "PlatformerController", "TopDownController", "GridController", "Patrol",
                     "Follow", "Mover", "Spin")),
-          ("Do", ("OnCollide", "OnTap", "Timer", "Lifetime", "Spawner", "TouchButton")),
-          ("Interface", ("Button", "Toggle", "Slider", "Tabs", "Keyboard", "ScrollList")),
+          ("Do", ("OnCollide", "OnTap", "OnSwipe", "Timer", "Lifetime", "Spawner", "TouchButton", "Joystick")),
+          ("Play", ("Health", "Shooter", "Talk")),
+          ("Interface", ("Button", "Toggle", "Slider", "Tabs", "Keyboard", "ScrollList", "Icons")),
           ("2.5D", ("Billboard", "Block", "Plane")),
           ("Map", ("Tilemap",)))
 
@@ -39,7 +40,7 @@ GAME_FIELDS = {
     "background": {"type": "color", "default": "#000000"},
     "pixel_scale": {"type": "bool", "default": False, "doc": "pixel art: the game is scaled up by whole steps, sharp"},
     "font": {"type": "font", "doc": "the font of every text"},
-    "seed": {"type": "int", "doc": "the same random numbers in every game, for tests"},
+    "seed": {"type": "int", "doc": "the same seed, the same game (waves, random); 0: a different game each time"},
 }
 
 SCENE_FIELDS = {
@@ -64,6 +65,9 @@ CAMERA_FIELDS = {
 ADD_FIELDS = {
     "at": {"type": "pair", "doc": "where, in the scene"},
     "ui": {"type": "bool", "default": False, "doc": "on the screen, not in the world: it does not move with the camera"},
+    "anchor": {"type": "enum", "values": ["top-left", "top", "top-right", "left", "center", "right", "bottom-left",
+                                          "bottom", "bottom-right"], "default": "top-left",
+               "doc": "on the screen: the corner it keeps to when a longer phone shows more (Game scale \"expand\")"},
 }
 
 ENTITY_FIELDS = {
@@ -89,6 +93,13 @@ def action_names():
 def doc_of(name):
     spec = schema.component(name) or schema.action(name)
     return spec.get("doc", "") if spec else ""
+
+
+def api_names():
+    """The names `from apkpy_lib.game import *` brings (Sprite, damage, checkpoint...): a name of the game's own
+    that is one of them hides ApkPy's inside the file (an object called checkpoint, using checkpoint())."""
+    from .. import api
+    return set(api.__all__)
 
 
 def slug(text):
@@ -264,7 +275,7 @@ class GameCode:
     def declare(self, source, rel, field_type):
         """Writes name = assets.<kind>("rel") under the other assets of source, and gives back the name."""
         stem = slug(os.path.splitext(os.path.basename(rel))[0])
-        taken = {p.name for p in source.pieces if p.name}
+        taken = {p.name for p in source.pieces if p.name} | api_names()
         name = stem if stem not in taken else next("%s_%d" % (stem, n) for n in range(2, 999) if "%s_%d" % (stem, n) not in taken)
         if field_type == "image":
             kind, extra = "image", ""
@@ -372,6 +383,17 @@ class GameCode:
             args = ["1", literal_action(self, source)]
         elif name == "Lifetime":
             args = ["1"]
+        elif name == "Health":
+            args = ["3"]
+        elif name == "Talk":
+            args = [literal(["Hello!", "Tap to go on."])]
+        elif name == "Shooter":
+            bullets = [p.name for _, p in self.prefabs() if "bullet" in p.name or "shot" in p.name]
+            bullets.sort(key=lambda n: ("enemy" in n, len(n)))     # the player's own first
+            if bullets:
+                args = ["%s()" % bullets[0]]
+        elif name == "Icons" and "lives" in self.variables():
+            args[0] = literal("lives")
         return "%s(%s)" % (name, ", ".join(args)), ""
 
     def new_action(self, source, name):

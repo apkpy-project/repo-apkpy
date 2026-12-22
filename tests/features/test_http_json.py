@@ -149,10 +149,10 @@ run(start_screen=home)
     def test_a_dict_assignment_declares_the_variable(self):
         # Sem o ramo do ast.Dict o assign não gerava linha nenhuma, e o Java
         # ficava a usar `body` sem que `body` existisse: cannot find symbol.
-        self.assertIn('String body = _apkpyJsonObj(', self.java)
+        self.assertIn('String body = ApkpyValues.json(_apkpyJsonObj(', self.java)
 
     def test_a_list_of_objects_is_not_a_list_of_strings(self):
-        self.assertIn('String msgs = _apkpyJsonArr(_apkpyJsonObj(', self.java)
+        self.assertIn('String msgs = ApkpyValues.json(_apkpyJsonArr(_apkpyJsonObj(', self.java)
 
     def test_a_name_holding_json_goes_back_in_as_structure(self):
         # `{"messages": msgs}` com msgs em texto daria o array inteiro entre

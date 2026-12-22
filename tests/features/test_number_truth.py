@@ -181,6 +181,37 @@ class TheTopOfTheFileTests(unittest.TestCase):
         self.assertIn('String res = _apkpyStorageGet("k", "a");',
                       files["java/Screen_homeActivity.java"])
 
+    # R = random.randint(1, 6) at the top, read by a function: the reader had
+    # no place for the call, the name was never declared, and the Gradle build
+    # stopped with "cannot find symbol" (found 19-11-2026, behind the CI's
+    # Python 3.8, where FIRST = NAMES[0].title() could not be worked out).
+
+    def test_a_value_only_the_running_app_knows(self):
+        source = 'import random\n' + self._top('R = random.randint(1, 6)',
+                                               body='    out.set_value(str(R))\n')
+        text = _error(source)
+        self.assertIn("U2033", text)
+        self.assertIn("R = random.randint(1, 6)", text)
+        self.assertIn("Work R out inside the function that reads it", text)
+        # R is R_ in the Java (java_names.py); the message says what was written.
+        text = _error('import random\n' + self._top('R = random.randint(1, 6)\nres = str(R).title()'))
+        self.assertIn("res = str(R).title()", text)
+        self.assertNotIn("R_", text)
+
+    def test_a_call_of_the_apps_own_function(self):
+        text = _error(self._top('def compute():\n    return 5\n\n\nres = compute()'))
+        self.assertIn("res = compute()", text)
+
+    def test_such_a_value_no_function_reads_is_left_alone(self):
+        source = 'import random\n' + self._top('R = random.randint(1, 6)',
+                                               body='    out.set_value("x")\n')
+        files = translate_python_to_android(source)
+        self.assertNotIn("error.txt", files, files.get("error.txt", "")[:600])
+
+    def test_a_value_worked_out_at_build_is_not_refused(self):
+        files = translate_python_to_android(self._top('NAMES = ["rui", "ana"]\nres = NAMES[0].title()'))
+        self.assertNotIn("error.txt", files, files.get("error.txt", "")[:600])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -107,7 +107,12 @@ def _rgb(widget, colour):
         return None
 
 
-def paint(panel):
+def paint(panel, moving=False):
+    """Lay the panel's picture under everything in its content. ``moving``:
+    a frame of an animation of the picture alone (the glass's light, its
+    drop) -- a label keeps where its text is and only takes the new picture,
+    instead of being measured again without one, which showed its plain
+    colour for a moment every frame."""
     from .. import ui
     state = panel.__dict__.get("_apkpy_gradient_under")
     if state is None or not panel.winfo_ismapped():
@@ -167,7 +172,11 @@ def paint(panel):
             continue
         widget._apkpy_under_painted = panel
         if isinstance(widget, tk.Label):
-            paint_label(widget, lambda x, y, w, h, wx=wx, wy=wy: region(wx + x, wy + y, w, h))
+            under = (lambda x, y, w, h, wx=wx, wy=wy: region(wx + x, wy + y, w, h))
+            if moving:
+                paint_label(widget, under, moving=True)
+            else:
+                paint_label(widget, under)
         else:
             ui._see_paint(widget, region(wx, wy, ww, wh))
 
@@ -196,19 +205,46 @@ def backdrop(widget, width, height):
     return tile
 
 
-def paint_label(label, region):
+def paint_label(label, region, moving=False):
     """Show ``region(x, y, w, h)`` (label coordinates) under the label's text,
     with the text where Tk puts it without a picture."""
     from PIL import ImageTk
     state = label.__dict__.get("_apkpy_under_state")
+    if moving and state is not None:
+        # Taken off for measuring, it waits for the pass already scheduled:
+        # painting it here made that pass take it off again, frame after
+        # frame, and the label flickered to its plain colour.
+        if state.get("painted") and state.get("box"):
+            photo = ImageTk.PhotoImage(region(*state["box"]), master=label)
+            label._apkpy_see_photo = photo
+            state["painting"] = True
+            try:
+                tk.Label.configure(label, image=photo)
+            finally:
+                state["painting"] = False
+        return
     if state is None:
         state = {key: tk.Misc.cget(label, key)
                  for key in ("padx", "pady", "anchor", "bd", "highlightthickness")}
         label._apkpy_under_state = state
         _watch_text(label)
     elif state.get("painted"):
+        if state.get("box") and state.get("seen") == _placing(label, state):
+            # Nothing that places the text has changed: only the picture
+            # under it is drawn again. Taken off to be measured on every
+            # pass, two labels of one panel fell out of step for good -- one
+            # measured while the other painted, each pass asking for the
+            # next -- and a screenshot caught them as plain boxes.
+            photo = ImageTk.PhotoImage(region(*state["box"]), master=label)
+            label._apkpy_see_photo = photo
+            state["painting"] = True
+            try:
+                tk.Label.configure(label, image=photo)
+            finally:
+                state["painting"] = False
+            return
         # Measured again from the label as it is without a picture: its
-        # text, wrap or width may have changed since.
+        # text, wrap or width have changed since.
         _restore(label, state)
         state["painted"] = False
         panel = _panel_of(label)
@@ -249,8 +285,8 @@ def paint_label(label, region):
     else:
         vertical, J = "n", int(round(2 * centre_y))
         image_y = 0
-    photo = ImageTk.PhotoImage(region(image_x + hl, image_y + hl, max(1, I), max(1, J)),
-                               master=label)
+    state["box"] = (image_x + hl, image_y + hl, max(1, I), max(1, J))
+    photo = ImageTk.PhotoImage(region(*state["box"]), master=label)
     label._apkpy_see_photo = photo
     state["painting"] = True
     try:
@@ -259,6 +295,22 @@ def paint_label(label, region):
     finally:
         state["painting"] = False
     state["painted"] = True
+    state["size"] = (W, H)
+    state["seen"] = _placing(label, state)
+
+
+def _placing(label, state):
+    """What decides where the label's text sits: its words, letter, wrap and
+    padding, and the size it was painted at."""
+    try:
+        size = (label.winfo_width(), label.winfo_height())
+        words = tuple(str(tk.Misc.cget(label, key)) for key in ("text", "font", "wraplength",
+                                                                  "justify"))
+    except Exception:
+        return None
+    if size != state.get("size"):
+        return None
+    return words + (str(state["padx"]), str(state["pady"]), str(state["anchor"]))
 
 
 def _px(label, value):

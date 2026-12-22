@@ -66,6 +66,10 @@ class FloatingNav(unittest.TestCase):
     def setUpClass(cls):
         cls.files = _build(_NAV_APP, _FLOAT)
         cls.plain = _build(_NAV_APP)
+        # With a drawer, each screen keeps an Activity and a bar of its own.
+        drawer = 'drawer([home, other], labels=["A", "B"])\n'
+        cls.own = _build(_NAV_APP + drawer, _FLOAT)
+        cls.own_plain = _build(_NAV_APP + drawer)
 
     def test_the_look(self):
         look = nav_look({'bottom_nav': {'margin': '16px', 'border-radius': '28px'}})
@@ -76,9 +80,13 @@ class FloatingNav(unittest.TestCase):
 
     def test_the_bar_is_a_card_off_the_edges(self):
         home = _layout(self.files, 'home')
+        # The page keeps the bar's place, the host draws the bar.
         self.assertIn('android:layout_marginBottom="16dp"', home)
-        self.assertIn('android:background="@drawable/apkpy_nav_bar"', home)
-        self.assertIn('app:elevation="0dp"', home)
+        bar = self.files['res/layout/apkpy_tabs.xml']
+        for layout in (bar, _layout(self.own, 'home')):
+            self.assertIn('android:layout_marginBottom="16dp"', layout)
+            self.assertIn('android:background="@drawable/apkpy_nav_bar"', layout)
+            self.assertIn('app:elevation="0dp"', layout)
         shape = self.files['res/drawable/apkpy_nav_bar.xml']
         self.assertIn('<corners android:radius="28dp" />', shape)
         self.assertIn('android:left="0dp"', shape)
@@ -97,14 +105,21 @@ class FloatingNav(unittest.TestCase):
         self.assertIn('android:color="#6D6B8C"', colours)
 
     def test_it_keeps_clear_of_the_gesture_bar_with_the_root(self):
-        self.assertIn('if (false && _apkpyNavHost.getFitsSystemWindows()) {', _java(self.files))
+        self.assertIn('if (false && _apkpyNavHost.getFitsSystemWindows()) {', _java(self.own))
+        # In one Activity the bar's margin takes it, the page leaves it alone.
+        tabs = _java(self.files)
+        self.assertNotIn('_apkpyNavHost', tabs)
+        self.assertIn('_apkpyBarAt.bottomMargin = _apkpyBottom + _bars.bottom;', tabs)
 
     def test_without_the_block_the_bar_is_as_it_was(self):
         home = _layout(self.plain, 'home')
         self.assertIn('android:layout_above="@id/bottom_nav"', home)
         self.assertNotIn('apkpy_nav_bar', home)
         self.assertNotIn('res/drawable/apkpy_nav_bar.xml', self.plain)
-        self.assertIn('if (_apkpyNavHost.getFitsSystemWindows()) {', _java(self.plain))
+        self.assertIn('if (_apkpyNavHost != null && _apkpyNavHost.getFitsSystemWindows()) {',
+                      _java(self.plain))
+        self.assertIn('android:layout_above="@id/bottom_nav"', _layout(self.own_plain, 'home'))
+        self.assertIn('if (_apkpyNavHost.getFitsSystemWindows()) {', _java(self.own_plain))
 
 
 if __name__ == '__main__':

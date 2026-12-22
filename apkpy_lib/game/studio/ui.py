@@ -13,6 +13,7 @@ ACCENT = "#2f6fdb"
 SIDE = "#23262f"
 SIDE_TEXT = "#c8ccd6"
 GOOD = "#208040"
+WARN = "#a05a00"
 BAD = "#c02020"
 
 

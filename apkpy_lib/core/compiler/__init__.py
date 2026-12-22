@@ -21,6 +21,7 @@ The code is in the modules of this package. Each one only needs the ones listed 
     audit          What the build says about contrast and labels before the app reaches a phone.
     worker_java    The Java of what runs with the app closed: services and background jobs.
     activity_java  A screen's Activity.
+    typed_locals   Locals, fields and top-level lists that hold a real number, list or dict.
     translate      From the source to every file of the Android project.
 
 ``translate_python_to_android`` is the way in. The other names below are the ones the rest of ApkPy and its

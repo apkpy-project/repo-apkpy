@@ -267,6 +267,52 @@ def test_platformer_example_can_be_won():
     assert r.returncode == 0 and "WON" in r.stdout, r.stdout[-2000:]
 
 
+def play_cave(script, steps):
+    """Lantern Cave played by a replay with no window: (the result or None, [the vars each time they change])."""
+    import json
+    import re
+    from apkpy_lib.game import engine
+    from apkpy_lib.game._host import toolchain
+    from apkpy_lib.game.build import bundle_only
+    from apkpy_lib.game.project import Project
+    project = Project(os.path.join(EXAMPLES, "cave"))
+    bundle_only(project)
+    out = subprocess.run([toolchain().java, "-cp", engine.desktop_jar(), "apkpygame.desktop.Main", "--bundle",
+                          project.bundle_dir, "--replay", script, "--steps", str(steps)], capture_output=True,
+                         text=True).stdout
+    end = re.search(r"APKPYGAME_RESULT (.*)", out)
+    changes = [json.loads(v) for v in re.findall(r"APKPYGAME_EVENT step=\d+ vars=(.*)", out)]
+    return (json.loads(end.group(1)) if end else None), changes
+
+
+CAVE_TALK = ",".join("%d:enter:down,%d:enter:up" % (s, s + 2) for s in range(30, 100, 12))
+
+
+@pytest.mark.slow
+def test_the_cave_can_be_won():
+    """Lantern Cave, made of the Studio's ready behaviours (Health, Shooter, Talk, Icons, a key and a door, a
+    checkpoint): its replay closes the friend's talk, gets past the spikes, the bats, the turret and the door, and
+    reaches the lantern with every life."""
+    script = open(os.path.join(EXAMPLES, "cave", "winning_replay.txt"), encoding="utf-8").read().strip()
+    end, changes = play_cave(script, 6000)
+    assert end and end["result"]["result"] == "win", (end, changes)
+    lives = [c["lives"] for c in changes if "lives" in c]
+    assert not lives or min(lives) == 3, "no life lost on the way: %s" % lives
+
+
+@pytest.mark.slow
+def test_the_cave_bricks_can_be_climbed():
+    """The bricks three tiles up are within a jump (they were 3 pixels out of reach): over the spikes, onto the
+    step after them, and from the step onto the bricks over the bat, where two coins wait."""
+    script = ",".join(["5:right:down,5:f:down", CAVE_TALK, "174:jump:down,188:jump:up", "216:jump:down,230:jump:up",
+                       "244:jump:down,258:jump:up"])
+    _, changes = play_cave(script, 300)
+    coins = [c["coins"] for c in changes if "coins" in c]
+    lives = [c["lives"] for c in changes if "lives" in c]
+    assert coins and max(coins) == 5, "1 on the floor, 2 over the spikes, 2 on the high bricks: %s" % coins
+    assert min(lives) == 3, lives
+
+
 @pytest.mark.slow
 def test_sunbeam_solution_wins():
     """The phase-6 puzzle: its levels' best solutions (found by the generator's solver) win with par taps."""

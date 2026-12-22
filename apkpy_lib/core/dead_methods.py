@@ -138,6 +138,11 @@ def everything_kept():
         _KEEP_ALL[0] = before
 
 
+def keeping_everything():
+    """True inside :func:`everything_kept`."""
+    return _KEEP_ALL[0]
+
+
 def drop_unreached(source):
     """The class, without the private methods nothing that stays can reach."""
     if _KEEP_ALL[0]:

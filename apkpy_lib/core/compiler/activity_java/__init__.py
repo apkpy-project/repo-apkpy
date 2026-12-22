@@ -21,6 +21,8 @@ _open or _close appends to self.lines; the others answer what it asks.
 import functools
 
 from ...features import view_state as view_state_feature
+from ...features import kept_lists as kept_lists_feature
+from ...features import screen_motion as screen_motion_feature
 
 from .screen import ScreenFacts
 from .values import Values
@@ -53,8 +55,17 @@ class ActivityJava(
                  json_item_callbacks=None, audio_controls=None, auth=None, mini_player=None,
                  audio_like=None, audio_liked_list=None, audio_playlists_list=None,
                  audio_playlist_editor=None, app_bar_info=None, overlays=None, reactive_states=None,
-                 lifecycle_info=None, data_observers=None, job_observers=None, secure_screen=False):
+                 lifecycle_info=None, data_observers=None, job_observers=None, secure_screen=False,
+                 keyframes=None, heroes=None, tab_mode=False):
         self.screen_id = screen_id
+        # A tab of a bottom bar whose tabs share one Activity (features/tabs.py).
+        self.tab_mode = bool(tab_mode and bottom_nav_info)
+        # {screen: hero names another screen has too}.
+        self.heroes = heroes or {}
+        self.uses_heroes = bool(self.heroes)
+        # @keyframes of the app's CSS, by name: an animation-name nothing
+        # defines is left out, as the Previewer leaves it out.
+        self.keyframes = keyframes or {}
         self.components = components
         self.navigations = navigations
         self.start_screen_id = start_screen_id
@@ -110,6 +121,11 @@ class ActivityJava(
         self.has_saved_text = view_state_feature.used_by(
             self.all_comps_flat, self.functions_map, module_init_cmds,
         )
+        self.kept_lists = kept_lists_feature.targets(
+            self.all_comps_flat, self.functions_map, module_init_cmds,
+        )
+        self.uses_screen_motion = self.uses_heroes or bool(screen_motion_feature.kinds_used(
+            self.functions_map, module_init_cmds, navigations, self.styles))
 
     def write(self):
         """The Java file, from its first line to its last."""

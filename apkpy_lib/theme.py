@@ -8,7 +8,10 @@ keeps theme behaviour deterministic and prevents preview/device drift.
 import ast
 import re
 
+from . import glass_rules as _glass_rules
 from . import motion as _motion
+from . import theme_roles as _roles
+from . import type_roles as _type_roles
 
 
 _PALETTES = {
@@ -124,12 +127,23 @@ class TokenValue(str):
         return self
 
 
+class StateShade(str):
+    """A pressed colour the theme worked out, not one the stylesheet wrote.
+
+    The Previewer paints it as it is. On the phone it is drawn as Material's
+    state layer over the component's own colour: as a fixed hex it stayed the
+    light palette's shade in night mode and under the wallpaper's colours.
+    """
+
+    __slots__ = ()
+
+
 def token_of(value):
     """The token a value came from, or None if it was written literally."""
     return getattr(value, "token", None)
 BUTTON_VARIANTS = frozenset({"filled", "outlined", "tonal", "text", "danger", "icon"})
 CARD_VARIANTS = frozenset({"elevated", "filled", "outlined"})
-LABEL_VARIANTS = frozenset({"title", "subtitle", "body", "overline"})
+LABEL_VARIANTS = frozenset({"title", "subtitle", "body", "overline"}) | frozenset(_type_roles.ROLES)
 SKELETON_VARIANTS = frozenset({"music_card", "list", "card", "text"})
 MEDIA_RULE_PREFIX = "__media__|"
 
@@ -152,14 +166,25 @@ class Theme:
     def __init__(self, mode="light", primary=None, secondary=None,
                  background=None, surface=None, text=None, text_secondary=None,
                  on_primary=None, error=None, success=None, border=None,
-                 radius=14, spacing=12, font_family="sans-serif",
+                 radius=None, spacing=12, font_family="sans-serif",
                  motion="standard", font_size=14, surface_low=None,
-                 surface_high=None, border_subtle=None):
+                 surface_high=None, border_subtle=None, transition="none",
+                 seed=None, scheme="tonal_spot", dynamic=False, shape="standard",
+                 icons=None, **roles):
         mode = str(mode).strip().lower()
         if mode not in _PALETTES:
             raise ValueError("Theme mode must be 'light' or 'dark'")
         self.mode = mode
+        # One colour for all of them; a colour named below still wins.
+        self.seed = _roles.check(seed, scheme)
+        self.scheme = scheme
+        # Material You: on Android 12+ the wallpaper decides, and on an older
+        # phone (or in the Previewer) the seed or the palette does.
+        self.dynamic = _roles.check_dynamic(dynamic)
+        own = _roles.own_roles(roles)
         palette = dict(_PALETTES[mode])
+        if self.seed is not None:
+            palette.update(_roles.from_seed(self.seed, scheme, mode))
         supplied = {
             "primary": primary, "secondary": secondary,
             "background": background, "surface": surface, "text": text,
@@ -168,6 +193,16 @@ class Theme:
             "surface_low": surface_low, "surface_high": surface_high,
             "border_subtle": border_subtle,
         }
+        # Material's names for colours a Theme already has.
+        for alias, name in _roles.ALIASES.items():
+            if alias in own:
+                value = own.pop(alias)
+                if supplied[name] is None:
+                    supplied[name] = value
+        primary, on_primary, surface, background = (supplied["primary"], supplied["on_primary"],
+                                                    supplied["surface"], supplied["background"])
+        surface_low, surface_high = supplied["surface_low"], supplied["surface_high"]
+        border, border_subtle = supplied["border"], supplied["border_subtle"]
         # The colours read as the stylesheet reads them: Theme(primary=
         # "rgba(103, 80, 164, 0.9)") or CSS's "#6750A4E6" (core/css_colors.py).
         from .core.css_colors import normalize_value
@@ -175,6 +210,7 @@ class Theme:
         # theme in the other mode with their own colours and nothing else
         # (read twice, an alpha colour would be turned round twice).
         self._supplied = dict(supplied)
+        self._own_roles = dict(own)
         palette.update({k: normalize_value(str(v)) for k, v in supplied.items()
                         if v is not None})
         # A cor de um botao cheio tem de ser legivel SOBRE a primary escolhida.
@@ -210,8 +246,18 @@ class Theme:
             # already gentle, three levels of difference is nothing.
             palette["border_subtle"] = _mix_color(
                 palette["surface"], palette["border"], 0.35)
+        palette.update(_roles.extras(
+            palette, mode, self.seed, scheme, supplied,
+            {k: normalize_value(str(v)) for k, v in own.items()},
+            _mix_color, _contrast_text))
         self._palette = palette
-        self.radius = radius
+        # Not named: Material's own shapes, and a button is a pill. Named, the
+        # author has said how round this app is, buttons included.
+        self._named_radius = radius
+        self.shape = _roles.check_shape(shape)
+        # The Material Symbols every plain icon name is drawn from.
+        self.icons = _roles.check_icons(icons)
+        self.radius = _roles.shaped_radius(14, self.shape) if radius is None else radius
         self.spacing = spacing
         self.font_family = str(font_family)
         # One number moves the whole app, the way `radius` and `spacing`
@@ -220,6 +266,8 @@ class Theme:
         self.font_size = _number(font_size) or 14.0
         # Raises on a bad name rather than silently not animating.
         self.motion = _motion.normalise_preset(motion)
+        # What every navigation that does not say otherwise plays.
+        self.transition = _motion.normalise_transition(transition)
 
     #: What "dark" and "light" actually mean. Surfaces are the difference
     #: between the two modes, so a hand-picked one belongs to the mode it was
@@ -228,6 +276,8 @@ class Theme:
         "background", "surface", "surface_low", "surface_high",
         "text", "text_secondary", "border", "border_subtle",
     )
+    #: The same split for Material's roles: a tone belongs to its mode.
+    _MODE_ROLES = frozenset(name for name in _roles.EXTRA_ROLES if name != "tertiary")
 
     def counterpart(self):
         """The same theme in the other mode.
@@ -248,11 +298,44 @@ class Theme:
         }
         return Theme(
             mode="light" if self.mode == "dark" else "dark",
-            radius=self.radius, spacing=self.spacing,
+            radius=self._named_radius, spacing=self.spacing,
             font_family=self.font_family, motion=self.motion,
-            font_size=self.font_size,
-            **chosen
+            font_size=self.font_size, transition=self.transition,
+            seed=self.seed, scheme=self.scheme, dynamic=self.dynamic, shape=self.shape,
+            icons=self.icons,
+            **dict(chosen, **{key: value for key, value in self._own_roles.items()
+                              if key not in self._MODE_ROLES})
         )
+
+    def with_seed(self, seed):
+        """This theme, grown from another colour: the Previewer's wallpaper."""
+        chosen = {key: value for key, value in self._supplied.items() if value is not None}
+        return Theme(
+            mode=self.mode, radius=self._named_radius, spacing=self.spacing,
+            font_family=self.font_family, motion=self.motion,
+            font_size=self.font_size, transition=self.transition,
+            seed=seed, scheme=self.scheme, dynamic=self.dynamic, shape=self.shape,
+            icons=self.icons,
+            **dict(chosen, **self._own_roles)
+        )
+
+    def dynamic_colors(self, dark):
+        """``{token: Material resource}`` for the wallpaper to decide.
+
+        A colour the author named stays theirs. One named for this theme's
+        mode says nothing about the other, as in counterpart().
+        """
+        if not self.dynamic:
+            return {}
+        same_mode = dark == (self.mode == "dark")
+        named = {key for key, value in self._supplied.items() if value is not None
+                 and (same_mode or key not in self._SURFACE_KEYS)}
+        named.update(key for key in self._own_roles
+                     if same_mode or key not in self._MODE_ROLES)
+        if "primary" in named:
+            named.add("on_primary")
+        return {key: value for key, value in _roles.dynamic_table(dark).items()
+                if key not in named}
 
     @property
     def tokens(self):
@@ -261,19 +344,24 @@ class Theme:
         values = {
             key: TokenValue(value, key) for key, value in self._palette.items()
         }
+        # Material's other name for a colour is that colour, resource and all.
+        values.update({
+            alias: TokenValue(self._palette[name], name)
+            for alias, name in _roles.TOKEN_ALIASES.items()
+        })
         values.update({
             "radius": _css_px(self.radius),
+            "button-radius": self._button_radius(),
             "spacing": _css_px(self.spacing),
             "font-family": self.font_family,
             "font-size": _css_px(round(self.font_size)),
             "motion": self.motion,
-            # The bottom bar's active pill. A tint of the surface, not the
-            # full-strength primary: the checked icon is drawn in primary, so
-            # a solid primary pill swallowed it whole.
+            "screen_transition": self.transition,
+            # The bottom bar's active pill: Material's secondary container.
+            # Never the full-strength primary: the checked icon is drawn in
+            # primary, so a solid primary pill swallowed it whole.
             "nav_indicator": TokenValue(
-                _mix_color(
-                    self._palette["surface"], self._palette["primary"], 0.22),
-                "nav_indicator",
+                self._palette["secondary_container"], "nav_indicator",
             ),
         })
         # The ramp and its leading. Plain strings, not TokenValue: these are
@@ -281,8 +369,18 @@ class Theme:
         # `var(--text-lg)` is replaced by `16px` before either renderer looks
         # at it, which is why neither one needed to learn anything new.
         values.update(self.type_scale())
+        # Material's fifteen, by the short name: var(--title-lg).
+        values.update(_type_roles.tokens(self.font_size))
+        # And its corners: var(--radius-lg).
+        values.update(_roles.radius_tokens(self.shape))
         values.update(_LEADING)
         return values
+
+    def _button_radius(self):
+        """A pill, unless the author said how round this app is."""
+        if self._named_radius is not None or self.shape in ("sharp", "soft"):
+            return _css_px(self.radius)
+        return "999px"
 
     def type_scale(self):
         """The ramp for this theme, as ``{"text-lg": "16px", ...}``."""
@@ -309,11 +407,15 @@ class Theme:
             # here as the label's own, it was dark text in a dark card and the
             # screen's `color:` never reached a label of a themed app.
             "label": {"font-family": t["font-family"]},
+            # Material 3's button: 40dp tall with 24dp at the sides, medium
+            # weight from its text appearance.
             "button": {
                 "background-color": t["primary"], "color": t["on_primary"],
-                "pressed-color": t["secondary"], "border-radius": radius,
-                "padding": f"{spacing} {_css_px(_number(self.spacing) * 1.35)}",
-                "font-family": t["font-family"], "font-weight": "bold",
+                "pressed-color": t["secondary"], "border-radius": t["button-radius"],
+                "min-height": "40px",
+                "padding": f"{_css_px(_number(self.spacing) * 10 / 12)} "
+                           f"{_css_px(_number(self.spacing) * 2)}",
+                "font-family": t["font-family"],
             },
             "inputs": {
                 "background-color": t["surface"], "color": t["text"],
@@ -336,7 +438,7 @@ class Theme:
                 "background-color": t["surface"],
                 "border-color": t["border"], "border-width": "0px",
                 "border-radius": radius, "padding": spacing,
-                "box-shadow": "0 3px 8px #00000033",
+                "box-shadow": "0 3px 8px #33000000",
             },
             "list": {
                 "background-color": t["surface"], "color": t["text"],
@@ -347,7 +449,7 @@ class Theme:
                 "subtitle-color": t["text_secondary"],
                 "trailing-color": t["text_secondary"],
                 "icon-color": t["text"],
-                "pressed-color": _mix_color(t["surface"], t["text"], 0.08),
+                "pressed-color": StateShade(_mix_color(t["surface"], t["text"], 0.08)),
                 "border-radius": radius,
                 # No vertical padding: min-height owns the row's height, which
                 # is how a list keeps every row the same size whether or not it
@@ -434,13 +536,10 @@ def normalize_skeleton_variant(variant):
 TEXT_TRANSFORMS = ("uppercase", "none")
 
 
-def normalize_text_transform(value, default="uppercase"):
+def normalize_text_transform(value, default="none"):
     """Resolve ``text-transform`` for a button label.
 
-    Material 2 shouts button labels, which is why ApkPy has always uppercased
-    them and why the default stays ``uppercase`` -- no compiled app changes
-    appearance.  ``none`` opts out, which is what every modern composer or chip
-    wants.
+    Material 3 writes labels as they are; ``uppercase`` asks for capitals.
 
     Only these two are offered because only these two are a *display*
     attribute on both sides: Android has ``android:textAllCaps`` and nothing
@@ -457,7 +556,7 @@ def normalize_text_transform(value, default="uppercase"):
     return None
 
 
-def apply_text_transform(text, value, default="uppercase"):
+def apply_text_transform(text, value, default="none"):
     """Render ``text`` the way ``text-transform`` asks.
 
     A value neither backend understands keeps the current look rather than
@@ -657,16 +756,26 @@ NAV_LABEL_GAP_DP = 4
 NAV_ACTIVE_LABEL_BOLD = True
 
 
-def nav_colors(tokens):
+def _default_tokens():
+    """What an app with no Theme() is drawn with."""
+    if not _DEFAULT_TOKENS:
+        _DEFAULT_TOKENS.update(Theme().tokens)
+    return _DEFAULT_TOKENS
+
+
+_DEFAULT_TOKENS = {}
+
+
+def nav_colors(tokens, own_bar=None):
     """The bottom bar's four colours -- bar, active, inactive, pill -- read
     from one set of tokens by both runtimes.
 
-    Without a Theme() the phone used to paint the bar with the dark fallback
-    and its items with the light palette: a lilac pill and dark-grey labels on
-    a navy bar, while the Previewer drew the same bar with colours that belong
-    to it. Now both take the bar, and everything on it, from the same place.
+    An app with no Theme() gets Material's default palette. With a bar colour
+    of its own and no Theme there is no palette that goes with it, so its
+    items take the neutral fallback, which reads on light and dark.
     """
-    tokens = tokens or {}
+    if not tokens:
+        tokens = {} if own_bar else _default_tokens()
     bar = tokens.get("surface") or NAV_FALLBACK["surface"]
     active = tokens.get("primary") or NAV_FALLBACK["primary"]
     inactive = tokens.get("text_secondary") or NAV_FALLBACK["text_secondary"]
@@ -687,11 +796,13 @@ def nav_look(styles):
     active-color, indicator-color (the pill), and -- what makes it float --
     margin and border-radius, with an optional border. With a margin or a
     radius the bar is a card over the content, which runs on under it; with
-    neither it is the bar it always was, in the colours given.
+    neither it is the bar it always was, in the colours given. ``glass:``
+    (glass_rules.py) makes it glass, over the content as a floating bar is.
     """
     styles = styles or {}
-    bar, active, inactive, pill = nav_colors(styles.get("__theme__", {}))
     own = dict(styles.get("bottom_nav") or {})
+    bar, active, inactive, pill = nav_colors(styles.get("__theme__", {}),
+                                             own.get("background-color"))
     margin = _nav_px(str(own.get("margin") or "").split()[0] if own.get("margin") else
                      own.get("margin-bottom") or own.get("margin-left"))
     radius = _nav_px(own.get("border-radius"))
@@ -705,7 +816,10 @@ def nav_look(styles):
         "radius": radius,
         "border": border,
         "border_width": _nav_px(own.get("border-width")) if border else 0.0,
-        "floating": margin > 0 or radius > 0,
+        # Glass shows what is behind it, so the content runs on under it as
+        # under a floating bar, margin or not.
+        "glass": _glass_rules.parse(own),
+        "floating": margin > 0 or radius > 0 or _glass_rules.parse(own) is not None,
     }
 
 
@@ -842,7 +956,10 @@ def app_bar_colors(tokens, own_bg=None, own_fg=None):
     bar's white title: white on white. And on the phone a light `body`
     background gave the bar a light background under the same white title.
     """
-    tokens = tokens or {}
+    # No Theme and no colour of its own: Material's default surface. With a
+    # colour of its own and no Theme, the title is whatever reads on it.
+    if not tokens:
+        tokens = {} if own_bg else _default_tokens()
     background = own_bg or tokens.get("surface") or APP_BAR_FALLBACK
     text = own_fg or tokens.get("text") or _CONTENT_INK[_is_light(background) is True]["text"]
     return background, text
@@ -856,17 +973,19 @@ def button_variant_style(styles, variant):
 
     tokens = dict(_PALETTES["light"])
     tokens.update(styles.get("__theme__", {}))
-    radius = tokens.get("radius", "20px")
     surface = tokens["surface"]
     primary = tokens["primary"]
     secondary = tokens["secondary"]
     error = tokens["error"]
-    tonal = _mix_color(surface, secondary, 0.22)
-    tonal_pressed = _mix_color(surface, secondary, 0.34)
+    tonal = StateShade(_mix_color(surface, secondary, 0.22))
+    # Material's tonal button, which follows the wallpaper with everything else.
+    container = tokens.get("secondary_container") or _default_tokens()["secondary_container"]
+    on_container = (tokens.get("on_secondary_container")
+                    or _default_tokens()["on_secondary_container"])
+    tonal_pressed = StateShade(_mix_color(container, on_container, 0.12))
 
     common = {
-        "border-radius": radius,
-        "font-weight": "bold",
+        "border-radius": tokens.get("button-radius", "999px"),
         "border-width": "0px",
         "border-color": "none",
     }
@@ -884,20 +1003,20 @@ def button_variant_style(styles, variant):
             "pressed-color": tonal,
         },
         "tonal": {
-            "background-color": tonal,
-            "color": tokens["text"],
+            "background-color": container,
+            "color": on_container,
             "pressed-color": tonal_pressed,
         },
         "text": {
             "background-color": "#00000000",
             "color": primary,
             "pressed-color": tonal,
-            "padding": "10px 14px",
+            "padding": "10px 12px",
         },
         "danger": {
             "background-color": error,
             "color": _contrast_text(error),
-            "pressed-color": _mix_color(error, "#000000", 0.16),
+            "pressed-color": StateShade(_mix_color(error, "#000000", 0.16)),
         },
         "icon": {
             "background-color": "#00000000",
@@ -908,8 +1027,41 @@ def button_variant_style(styles, variant):
         },
     }
     common.update(variants[variant])
+    if variant != "icon":
+        common["min-height"] = "40px"
     common.update(styles.get(f"button:{variant}", {}))
     return common
+
+
+def button_touch_band(variant, style, themed=False):
+    """Whether a button variant gets 4dp clear above and below.
+
+    Material's Button is a 40dp fill inside a 48dp touch target, and those 8dp
+    are insets of its own background. A variant brings a background of its
+    own, which takes them away: an outlined button sat 8dp shorter in the
+    column than the filled one beside it. A margin or a height the stylesheet
+    wrote says where the button goes, and wins.
+
+    Under a Theme the plain button has a background of its own too and the
+    screen's gap spaces them all, so a band would set the variants apart.
+    """
+    if themed or normalize_button_variant(variant) in (None, "icon"):
+        return False
+    return not any(key in (style or {}) for key in
+                   ("margin", "margin-top", "margin-bottom", "height"))
+
+
+def _filled_card_color(tokens):
+    """surface_container_highest, Material's filled card, which follows night
+    mode and the wallpaper. A surface of the app's own with the role still at
+    its default would put the default lilac on it: there, a tint of that
+    surface."""
+    role = tokens.get("surface_container_highest")
+    defaults = _default_tokens()
+    if role and not (str(tokens["surface"]) != str(defaults["surface"])
+                     and str(role) == str(defaults["surface_container_highest"])):
+        return role
+    return _mix_color(tokens["surface"], tokens["primary"], 0.10)
 
 
 def card_variant_style(styles, variant):
@@ -924,12 +1076,10 @@ def card_variant_style(styles, variant):
         "elevated": {
             "background-color": tokens["surface"],
             "border-width": "0px",
-            "box-shadow": "0 3px 8px #00000033",
+            "box-shadow": "0 3px 8px #33000000",
         },
         "filled": {
-            "background-color": _mix_color(
-                tokens["surface"], tokens["primary"], 0.10
-            ),
+            "background-color": _filled_card_color(tokens),
             "border-width": "0px", "box-shadow": "none",
         },
         "outlined": {
@@ -950,6 +1100,11 @@ def label_variant_style(styles, variant):
         return {}
     tokens = dict(_PALETTES["light"])
     tokens.update(styles.get("__theme__", {}))
+    if variant in _type_roles.ROLES:
+        result = _type_roles.style(variant, _number(tokens.get("font-size")) or _type_roles.BASE)
+        result["color"] = tokens["text"]
+        result.update(styles.get(f"label:{variant}", {}))
+        return result
     # The four roles now name steps on the ramp instead of carrying loose
     # numbers, which is what makes ``Theme(font_size=)`` move them. At the
     # default base of 14 the steps *are* 20/14/11, so nothing an existing app
@@ -1105,6 +1260,12 @@ def tab_bar_height(has_text, has_icon):
     return 72 if (has_text and has_icon) else 48
 
 
+def rows_touch(previous_type, comp_type):
+    """Two list rows one after the other in a column are one list: the gap of
+    the column goes around the list and never between its rows."""
+    return previous_type == 'list_row' and comp_type == 'list_row'
+
+
 def card_text_colors(own_style):
     """Title and subtitle colours of a grid or carousel card, from the
     component's own block (``title-color``, or ``color``; ``subtitle-color``).
@@ -1200,10 +1361,18 @@ def component_style(styles, comp_type=None, comp_id=None, include_body=True,
     }
     kind = aliases.get(comp_type, comp_type)
     merged = _Cascade(styles.get("body", {})) if include_body else _Cascade()
+    plain_card = kind == "card" and normalize_card_variant(variant) == "elevated"
+    if plain_card:
+        # Elevated is what a card is by default: it sat above `card { }`, so
+        # that block's background, corners, padding and shadow were dropped
+        # without a word. Filled and outlined are asked for, and still decide.
+        merged.update(card_variant_style(styles, "elevated"))
     if kind:
         merged.update(styles.get(kind, {}))
     if kind == "button" and variant is not None:
         merged.update(button_variant_style(styles, variant))
+    elif plain_card:
+        merged.update(styles.get("card:elevated", {}))
     elif kind == "card":
         merged.update(card_variant_style(styles, variant))
     elif kind == "label" and variant is not None:
@@ -1215,6 +1384,17 @@ def component_style(styles, comp_type=None, comp_id=None, include_body=True,
             merged.update(styles.get("%s:%s" % (kind, row_variant), {}))
         if comp_id:
             merged.update(styles.get("%s:%s" % (comp_id, row_variant), {}))
+    # card:pressed { background-color } is the pressed-color it always was,
+    # and inputs:focus { border-color } the focus-border-color (state_rules):
+    # a pressed card fills with it and a focused field draws it, on both
+    # sides. The id's own pressed-color beats the type's :pressed block.
+    for state, source, target in (("pressed", "background-color", "pressed-color"),
+                                  ("focus", "border-color", "focus-border-color")):
+        for name in (kind, comp_id):
+            found = (styles.get("%s:%s" % (name, state)) or {}).get(source) if name else None
+            if found and not (name == kind and comp_id
+                              and target in (styles.get(comp_id) or {})):
+                merged.update({target: found})
     if viewport:
         eligible = []
         if include_body:
@@ -1310,10 +1490,11 @@ def _unknown_token_error(name, selector, prop, tokens):
 #: colour -- the palette is the open part of the table, and a new colour token
 #: should not have to be registered in two places to behave.
 _TOKEN_KINDS = dict(
-    [(name, "a size") for name in _TYPE_SCALE],
+    [(name, "a size") for name in tuple(_TYPE_SCALE) + _type_roles.TOKEN_NAMES + _roles.RADIUS_TOKENS],
     **{
-        "radius": "a size", "spacing": "a size", "font-size": "a size",
+        "radius": "a size", "button-radius": "a size", "spacing": "a size", "font-size": "a size",
         "font-family": "a typeface name", "motion": "a motion preset",
+        "screen_transition": "a screen transition",
         **{name: "a line-height multiplier" for name in _LEADING},
     }
 )
@@ -1401,7 +1582,7 @@ def _resolve_tokens(styles, tokens):
             text = str(value)
             if 'var(' not in text:
                 values[key] = (
-                    value if isinstance(value, TokenValue) else text
+                    value if isinstance(value, (TokenValue, StateShade)) else text
                 )
                 continue
 
@@ -1433,6 +1614,27 @@ def _resolve_tokens(styles, tokens):
     return styles
 
 
+def _expand_elevation(user_styles, merged, tokens):
+    """``elevation: 2`` as the shadow and the surface of Material's level 2.
+
+    A block that names its own shadow or background keeps it. So does a box
+    whose component rule (``card { background-color: }``) already chose one.
+    """
+    for selector, values in user_styles.items():
+        if not isinstance(values, dict) or "elevation" not in values:
+            continue
+        level = _roles.elevation_level(values["elevation"], selector)
+        target = merged[selector]
+        target.pop("elevation", None)
+        if "box-shadow" not in values:
+            target["box-shadow"] = _roles.elevation_shadow(level)
+        role = _roles.ELEVATION_SURFACES[level]
+        chosen = any("background-color" in (user_styles.get(name) or {})
+                     for name in (selector, "card", "container"))
+        if role and not chosen and "background" not in values:
+            target["background-color"] = tokens[role]
+
+
 def apply_theme(user_styles, theme):
     """Merge theme defaults with CSS rules and resolve CSS token references."""
     user_styles = user_styles or {}
@@ -1446,12 +1648,14 @@ def apply_theme(user_styles, theme):
         #
         # Only the tokens are resolved: merging the theme's default styles
         # would change the XML of every app that never asked for a theme.
-        return _resolve_tokens(
-            {k: dict(v) for k, v in user_styles.items()}, Theme().tokens
-        )
+        plain = {k: dict(v) for k, v in user_styles.items()}
+        _default = Theme().tokens
+        _expand_elevation(user_styles, plain, _default)
+        return _resolve_tokens(plain, _default)
     merged = {k: dict(v) for k, v in theme.styles().items()}
     for selector, values in user_styles.items():
         merged.setdefault(selector, {}).update(values)
+    _expand_elevation(user_styles, merged, theme.tokens)
     _resolve_tokens(merged, theme.tokens)
     merged["__theme__"] = dict(theme.tokens, mode=theme.mode)
     return merged

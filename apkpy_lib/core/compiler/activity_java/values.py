@@ -41,7 +41,8 @@ from ..expressions import (
     _listop_java, _logic_value_java, _math_java, _may_be_singleton, _mutated_list_read,
     _negate_any_java, _numeric_call_java, _percent_java, _repeat_java, _rich_set_value_java,
     _round_java, _set_call_java, _setitem_java, _slice_java, _sorted_java, _split_java,
-    _sql_params_java, _str_format_java, _ternary_to_java, _text_method_java, _truthy_java,
+    _argument_java, _is_translation_call, _sql_params_java, _str_format_java, _ternary_to_java,
+    _text_method_java, _text_value_java, _truthy_java,
     _typed_operand, _unpack_java, _written_out,
 )
 from ..statements import _assign_rhs_java, _emit_json_set_items
@@ -298,7 +299,7 @@ class Values:
             return '"%s"' % node.args[0].value
         if function_values_feature.internal(node) == function_values_feature.CALL:
             return "_apkpyCall(%s)" % ", ".join(
-                "String.valueOf(%s)" % self._val_to_java(a) for a in node.args)
+                _argument_java(a, self._val_to_java) for a in node.args)
         if _dict_copy_call(node, self._val_to_java):
             # dict(d): a copy, as d.copy() is.
             return self._val_to_java(ast.copy_location(ast.Call(
@@ -367,14 +368,14 @@ class Values:
             # que aqui estava punha cada `{...}` entre aspas, como texto.
             # Um tuplo e' o mesmo aqui: `return total, count` devolvia vazio,
             # e stats()[0] lia de nada.
-            return _json_node_to_java(
-                node, self._val_to_java, self._json_struct_vars) + ".toString()"
+            return "ApkpyValues.json(%s)" % _json_node_to_java(
+                node, self._val_to_java, self._json_struct_vars)
         elif isinstance(node, ast.Dict):
             # Dicionário Python → objeto JSON. Sem este ramo caía no `""` do
             # fim: o corpo de um https.post desaparecia em silêncio, e um
             # `body = {...}` nem sequer chegava a ser declarado em Java.
-            return _json_node_to_java(
-                node, self._val_to_java, self._json_struct_vars) + ".toString()"
+            return "ApkpyValues.json(%s)" % _json_node_to_java(
+                node, self._val_to_java, self._json_struct_vars)
         elif isinstance(node, ast.Subscript):
             slice_node = node.slice
             # texto[0:2] — uma fatia saía daqui como `(x)[Integer.parseInt("")]`,
@@ -813,9 +814,7 @@ class Values:
 
         # t("chave") dentro de uma funcao: em runtime e o getString que
         # escolhe a lingua, exactamente como o layout faz com @string/.
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == 't' and len(node.args) == 1
-                and isinstance(node.args[0], ast.Constant)):
+        elif _is_translation_call(node):
             _key = node.args[0].value
             _check_translation_key(_key, node)
             return "getString(R.string.%s)" % i18n_feature.resource_name(_key)

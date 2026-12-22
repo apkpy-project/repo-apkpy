@@ -59,6 +59,14 @@ class _GameAtRunTime:
     def open_app(self, screen: str) -> None: ...
     def goto(self, scene: str, at: str = "", fade: float = 0.0) -> None:
         """Changes scene; entities tagged "arrives" appear at the entity or Tiled object called at; fade: seconds."""
+    def shake(self, strength: float, seconds: float = 0.3) -> None:
+        """The world shakes (the interface stays still), less and less, for seconds."""
+    def flash(self, color: str, seconds: float = 0.2) -> None:
+        """The whole screen in color ("#ffffff", or "#80ff0000" for half as strong), fading out over seconds."""
+    def slow_motion(self, factor: float, seconds: float = 1.0) -> None:
+        """Time runs at factor (0.05 to 1) for seconds of real time."""
+    def vibrate(self, ms: float = 40) -> None:
+        """The phone vibrates for ms milliseconds (a PC does nothing)."""
     def store_get(self, key: str) -> str: ...
     def store_set(self, key: str, value: str) -> None: ...
     def text(self, key: str) -> str: ...
@@ -67,6 +75,10 @@ class _GameAtRunTime:
 class _Input:
     def axis_x(self) -> float: ...
     def axis_y(self) -> float: ...
+    def tilt_x(self) -> float:
+        """The phone tilted to the right, -1..1 (on a PC: the arrow keys)."""
+    def tilt_y(self) -> float:
+        """The phone tilted towards the bottom of the screen, -1..1 (on a PC: the arrow keys)."""
     def key_down(self, key: str) -> bool: ...
     def key_pressed(self, key: str) -> bool: ...
     def pointer_down(self) -> bool: ...
@@ -126,6 +138,7 @@ class Game(_GameAtRunTime):
     renderer (Android): auto (OpenGL ES, or Canvas if OpenGL ES cannot start) | gles | canvas.
     font: assets.font(...), used by every Text without one.
     pixel_scale: a virtual pixel is a whole number of screen pixels (pixel art).
+    seed: the same seed, the same game (waves, random); 0: a different game each time it starts.
     """
 
     def __init__(self, name: str, size: Tuple[float, float] = (360, 640), scale: str = "fit",

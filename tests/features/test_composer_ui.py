@@ -52,11 +52,11 @@ class ComposerIconTests(unittest.TestCase):
 class TextTransformTests(unittest.TestCase):
     """Material 2 shouts button labels; `text-transform: none` stops it."""
 
-    def test_the_default_keeps_the_shouting(self):
-        # Changing it would restyle every app already built.
-        self.assertEqual(normalize_text_transform(None), 'uppercase')
-        self.assertEqual(normalize_text_transform(''), 'uppercase')
-        self.assertEqual(apply_text_transform('Opus 5', None), 'OPUS 5')
+    def test_material_3_writes_a_label_as_it_is(self):
+        self.assertEqual(normalize_text_transform(None), 'none')
+        self.assertEqual(normalize_text_transform(''), 'none')
+        self.assertEqual(apply_text_transform('Opus 5', None), 'Opus 5')
+        self.assertEqual(apply_text_transform('Opus 5', 'uppercase'), 'OPUS 5')
 
     def test_none_leaves_the_label_alone(self):
         self.assertEqual(apply_text_transform('Opus 5', 'none'), 'Opus 5')
@@ -69,7 +69,7 @@ class TextTransformTests(unittest.TestCase):
         self.assertIsNone(normalize_text_transform('lowercase'))
         # ...and the label keeps the look it has rather than changing silently.
         self.assertEqual(apply_text_transform('Opus 5', 'capitalize'),
-                         'OPUS 5')
+                         'Opus 5')
 
 
 class BorderlessSurfaceTests(unittest.TestCase):

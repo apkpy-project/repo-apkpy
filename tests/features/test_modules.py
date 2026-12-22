@@ -11,6 +11,7 @@ that is the side that had to learn.
 """
 
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -360,6 +361,86 @@ class TheBigNumberTests(_OnDisk):
         self.assertIsNotNone(error)
         self.assertIn("U2033", error)
         self.assertIn("9223372036854775807", error)
+
+
+class WhatTheAppReachesTests(_OnDisk):
+    """A helper's function the app never reaches is not translated, as Python
+    never runs it. operator_apkpy.py (apkpy translate) has and_ = a & b; an
+    app that only calls add() would not build."""
+
+    def test_an_unreached_function_does_not_stop_the_build(self):
+        self.write("ops.py",
+                   "def add(a, b):\n    return a + b\n\n"
+                   "def and_(a, b):\n    return a & b\n")
+        java = self.java("import ops\n" + APP +
+                         "def go():\n    out.set_value(str(ops.add(2, 3)))\n" + TAIL)
+        self.assertIn("pythonCallback_add", java)
+        self.assertNotIn("and_", java)
+
+    def test_what_a_reached_function_needs_comes_too(self):
+        self.write("ops.py",
+                   "LIMIT = 10\n\n"
+                   "def _clip(n):\n    return min(n, LIMIT)\n\n"
+                   "def grow(n):\n    return _clip(n * 3)\n\n"
+                   "def unused(a, b):\n    return a & b\n")
+        java = self.java("import ops\n" + APP +
+                         "def go():\n    out.set_value(str(ops.grow(5)))\n" + TAIL)
+        self.assertIn("pythonCallback__clip", java)
+        self.assertIn("LIMIT", java)
+
+    def test_a_reached_function_still_has_to_translate(self):
+        self.write("ops.py", "def shout(text):\n    return text @ text\n")
+        error = self.error("import ops\n" + APP +
+                           "def go():\n    out.set_value(ops.shout('hi'))\n" + TAIL)
+        self.assertIn("ops.py", error)
+
+
+class AClassOfAHelperTests(_OnDisk):
+    """An object of a class from a helper file shows that module's name, as in
+    the Previewer: <shapes.Box object at 0x...>. It said __main__ (found by
+    apkpy translate on enum.nonmember)."""
+
+    SHAPES = ("class Box:\n"
+              "    def __init__(self, w):\n"
+              "        self.w = w\n")
+    USE = (
+        APP + 'import json\nimport shapes\n\n'
+        'class Local:\n    pass\n\n'
+        'def go_1():\n    out.set_value(str(shapes.Box(2)))\n\n'
+        'def go_2():\n    out.set_value(str(Local()))\n\n'
+        'def go_3():\n'
+        '    box = shapes.Box(3)\n'
+        '    out.set_value(str(isinstance(box, shapes.Box)) + " " + type(box).__name__'
+        ' + " " + str(box.w))\n\n'
+        'def go_4():\n'
+        '    try:\n'
+        '        json.dumps(shapes.Box(1))\n'
+        '        out.set_value("no")\n'
+        '    except TypeError as e:\n'
+        '        out.set_value(str(e))\n\n'
+        + "".join('button("Go", id="b%d", screen=home, command=go_%d)\n' % (i, i)
+                  for i in range(1, 5))
+        + 'run(start_screen=home)\n')
+
+    def test_the_object_text_names_the_helper(self):
+        from apkpy_lib.lib_translate import jvm
+        tools = jvm.tools(fetch=False)
+        if tools is None:
+            self.skipTest("no JDK with org.json here")
+        self.write("shapes.py", self.SHAPES)
+        files = self.files(self.USE)
+        self.assertNotIn("error.txt", files, files.get("error.txt", "")[:600])
+        kind, lines = jvm.run(tools, files)
+        self.assertEqual(kind, "ran", lines)
+        address = re.compile(r" object at 0x[0-9a-f]+>")
+        lines = [address.sub(" object at 0x...>", line) for line in lines]
+        self.assertEqual(lines, [
+            "<shapes.Box object at 0x...>",
+            "<__main__.Local object at 0x...>",
+            "True Box 3",
+            "Object of type Box is not JSON serializable",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

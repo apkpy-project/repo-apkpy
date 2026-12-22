@@ -15,6 +15,12 @@ import tkinter as tk
 
 from .. import zoom_rules as rules
 
+
+def _motion_off():
+    """Theme(motion="none"): the picture opens and closes at once."""
+    from .. import motion, ui
+    return motion.is_disabled(ui._motion_preset())
+
 _FRAME_MS = 16
 _active = [None]
 
@@ -232,6 +238,8 @@ class Viewer:
 
     def _animate(self, start, end, duration, then=None):
         began = time.time()
+        if _motion_off():
+            duration = 0
 
         def step():
             if self.closed:

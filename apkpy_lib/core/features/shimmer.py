@@ -5,15 +5,16 @@ A ValueAnimator turns the period; the drawable asks shimmer_rules' question
 box's rounded corners.
 """
 
+from ... import motion as _motion
 from ... import shimmer_rules as rules
 from .. import gradients
 
 JAVA_FILE = "java/ApkpyShimmer.java"
 
 
-def setup_java(indent, java_var, value, radius_dp, resolve):
+def setup_java(indent, java_var, value, radius_dp, resolve, preset=None):
     spec = rules.parse(value)
-    if spec is None:
+    if spec is None or _motion.is_disabled(preset):
         return []
     period, colour = spec
     argb = gradients.argb(resolve(colour)) or (0x59, 255, 255, 255)

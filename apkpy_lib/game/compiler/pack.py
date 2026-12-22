@@ -5,17 +5,33 @@ engine's AAR, into the Android project's app/libs/, where the glue's Gradle line
 uncompressed (AssetFileDescriptor needs it); audio-desktop/ stays out of the APK.
 """
 import io
+import json
 import os
 import zipfile
 
 
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="apkpygame.game">
-    <uses-sdk android:minSdkVersion="24" />
+    <uses-sdk android:minSdkVersion="24" />{permissions}
 </manifest>
 """
+# Asked for only by a game that uses them (game.json, written by bundle.py from build.device_needs). Gradle merges
+# this manifest into the app's. VIBRATE is granted at install, with no question to the player.
+PERMISSIONS = {"vibrate": "android.permission.VIBRATE"}
 AAR = "apkpygame-game.aar"
 STORED = (".ogg", ".wav", ".mp3", ".png", ".jpg", ".jpeg", ".webp")
+
+
+def manifest(project):
+    """The game AAR's manifest: the permissions of what game.json says the game uses."""
+    try:
+        with open(os.path.join(project.bundle_dir, "game.json"), encoding="utf-8") as fh:
+            game = json.load(fh)
+    except (OSError, ValueError):
+        game = {}
+    lines = "".join('\n    <uses-permission android:name="%s" />' % name
+                    for need, name in sorted(PERMISSIONS.items()) if game.get(need))
+    return MANIFEST.format(permissions=lines)
 
 
 def game_aar(project):
@@ -32,7 +48,7 @@ def game_aar(project):
     count = 0
     tmp = out + ".tmp"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("AndroidManifest.xml", MANIFEST)
+        z.writestr("AndroidManifest.xml", manifest(project))
         z.writestr("R.txt", "")
         z.writestr("classes.jar", classes.getvalue())
         # Game.load finds apkpygame.game.GameScripts by name: R8 must keep it

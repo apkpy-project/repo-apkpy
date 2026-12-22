@@ -28,7 +28,7 @@ def main():
     subprocess.run([tools.javac, "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-d", OUT] + files,
                    check=True)
     codes = [subprocess.run([tools.java, "-cp", OUT, "apkpygame.tests." + suite]).returncode
-             for suite in ("CoreTests", "GameplayTests", "CanvasTests")]
+             for suite in ("CoreTests", "GameplayTests", "CanvasTests", "SystemsTests", "EffectsTests", "LayoutTests")]
     sys.exit(max(codes))
 
 

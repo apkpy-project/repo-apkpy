@@ -8,6 +8,7 @@ across by swapping the picture (shimmer_rules.offset says where it is).
 import time
 import tkinter as tk
 
+from .. import motion as _motion
 from .. import shimmer_rules as rules
 
 _FRAMES = 36
@@ -46,10 +47,11 @@ def _pictures(width, height, radius, colour):
     return frames
 
 
-def attach(canvas, value, radius=0, empty=False):
-    """Run the band over ``canvas`` until it is destroyed."""
+def attach(canvas, value, radius=0, empty=False, preset=None):
+    """Run the band over ``canvas`` until it is destroyed. With
+    ``Theme(motion="none")`` there is no band, on the phone either."""
     spec = rules.parse(value)
-    if spec is None or canvas is None:
+    if spec is None or canvas is None or _motion.is_disabled(preset):
         return False
     period, colour = spec
     cache = {}

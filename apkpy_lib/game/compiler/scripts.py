@@ -33,7 +33,7 @@ private protected public return short static strictfp super switch synchronized 
 volatile while true false null var record""".split())
 RESERVED = {"Game", "Scene", "Entity", "Script", "Clip", "Panel", "Button", "Bar", "Shape", "ScrollList", "Tabs", "Toggle", "Slider",
             "Keyboard", "Boxed", "Clicker", "ScriptState", "Data", "Table", "FileSaves", "Py", "Json", "Body", "Sprite", "Text", "Animator", "Billboard",
-            "GridController", "Canvas", "Map", "List",
+            "GridController", "Canvas", "Health", "Talk", "Shooter", "Icons", "Map", "List",
             "ArrayList", "LinkedHashMap", "Math", "StrictMath", "String", "Object", "GameScripts", "GameModule"}
 
 NUM = ("int", "float")
@@ -42,7 +42,8 @@ JAVA = {"int": "int", "float": "double", "bool": "boolean", "str": "String", "En
         "Sprite": "Sprite", "Text": "Text", "Animator": "Animator", "Billboard": "Billboard",
         "GridController": "GridController", "Sound": "String", "Image": "String", "Props": "Props", "Shape": "Shape",
         "Panel": "Panel", "Button": "Button", "Bar": "Bar", "ScrollList": "ScrollList", "Tabs": "Tabs",
-        "Toggle": "Toggle", "Slider": "Slider", "Keyboard": "Keyboard", "Canvas": "Canvas",
+        "Toggle": "Toggle", "Slider": "Slider", "Keyboard": "Keyboard", "Canvas": "Canvas", "Health": "Health",
+        "Talk": "Talk",
         "Prefab": "Map<String, Object>", "void": "void"}
 DEFAULT = {"int": "0", "float": "0", "bool": "false"}
 # what a declaration (Ship(speed=3)) may set: the field types the bundle can carry
@@ -78,7 +79,9 @@ PROPS = {
                "text": ('Py.notNone({o}.get(Text.class), "text (the entity has no Text)")', "Text", "r"),
                "animator": ('Py.notNone({o}.get(Animator.class), "animator (the entity has no Animator)")',
                             "Animator", "r"),
-               "canvas": ('Py.notNone({o}.get(Canvas.class), "canvas (the entity has no Canvas)")', "Canvas", "r")},
+               "canvas": ('Py.notNone({o}.get(Canvas.class), "canvas (the entity has no Canvas)")', "Canvas", "r"),
+               "health": ('Py.notNone({o}.get(Health.class), "health (the entity has no Health)")', "Health", "r"),
+               "talk": ('Py.notNone({o}.get(Talk.class), "talk (the entity has no Talk)")', "Talk", "r")},
     "Body": {"vx": ("{o}.vx", "float", "rw"), "vy": ("{o}.vy", "float", "rw"), "gravity": ("{o}.gravity", "float", "rw"),
              "on_floor": ("{o}.onFloor", "bool", "r"), "on_ceiling": ("{o}.onCeiling", "bool", "r"),
              "on_wall": ("({o}.onWallLeft || {o}.onWallRight)", "bool", "r")},
@@ -120,6 +123,9 @@ PROPS = {
                "brush": ("{o}.brushText()", "str", "r"), "brush_size": ("{o}.brushSize", "int", "rw"),
                "pointer_x": ("{o}.pointerX()", "int", "r"), "pointer_y": ("{o}.pointerY()", "int", "r"),
                "changed": ("{o}.changed", "bool", "r")},
+    "Health": {"hp": ("{o}.current()", "float", "r"), "max": ("{o}.max", "float", "rw"),
+               "dead": ("{o}.isDead()", "bool", "r"), "safe": ("({o}.safeFor() > 0)", "bool", "r")},
+    "Talk": {"talking": ("{o}.isTalking()", "bool", "r")},
     "GridController": {"arrivals": ("{o}.arrivals", "int", "r"), "walking": ("{o}.walking()", "bool", "r"), "speed": ("{o}.speed", "float", "rw")},
     "scene": {"camera_yaw": ('Py.notNone(sceneNow().camera3d, "camera_yaw (a 2.5D scene)").yaw', "float", "rw"),
               "camera_pitch": ('Py.notNone(sceneNow().camera3d, "camera_pitch (a 2.5D scene)").pitch', "float", "rw"),
@@ -144,6 +150,10 @@ METHODS = {
     ("game", "add"): (["str", "float"], "void", "game().setVar({0}, game().var({0}) + ({1}))"),
     ("game", "open_app"): (["str"], "void", "game().openApp({0}, null)"),
     ("game", "goto"): (["str", "str?", "float?"], "void", "game().gotoScene({0}, {1|null}, {2|0.0})"),
+    ("game", "shake"): (["float", "float?"], "void", "game().shake({0}, {1|0.3})"),
+    ("game", "flash"): (["str", "float?"], "void", "game().flash({0}, {1|0.2})"),
+    ("game", "slow_motion"): (["float", "float?"], "void", "game().slowMotion({0}, {1|1.0})"),
+    ("game", "vibrate"): (["float?"], "void", "game().vibrate({0|40.0})"),
     ("Entity", "child"): (["str"], "Entity", 'Py.notNone({o}.child({0}), "child (no entity of that name below this one)")'),
     ("ScrollList", "refresh"): ([], "void", "{o}.refresh()"),
     ("ScrollList", "scroll_to"): (["int"], "void", "{o}.scrollTo({0})"),
@@ -154,6 +164,9 @@ METHODS = {
     ("Sprite", "set_image"): (["str"], "void", "{o}.setImage({0})"),
     ("Billboard", "set_image"): (["str"], "void", "{o}.setImage({0})"),
     ("GridController", "stop"): ([], "void", "{o}.stop()"),
+    ("Health", "damage"): (["float"], "void", "{o}.damage({0}, null)"),
+    ("Health", "heal"): (["float"], "void", "{o}.heal({0})"),
+    ("Talk", "begin"): ([], "void", "{o}.begin()"),
     ("Canvas", "set"): (["int", "int", "str"], "void", "{o}.set({0}, {1}, {2})"),
     ("Canvas", "get"): (["int", "int"], "str", "{o}.get({0}, {1})"),
     ("Canvas", "fill"): (["str"], "void", "{o}.fill({0})"),
@@ -177,6 +190,8 @@ METHODS = {
     ("game", "text"): (["str"], "str", "game().text({0}, {0})"),
     ("input", "axis_x"): ([], "float", "game().input.axisX()"),
     ("input", "axis_y"): ([], "float", "game().input.axisY()"),
+    ("input", "tilt_x"): ([], "float", "game().input.tiltX()"),
+    ("input", "tilt_y"): ([], "float", "game().input.tiltY()"),
     ("input", "key_down"): (["str"], "bool", "game().input.isKeyDown({0})"),
     ("input", "key_pressed"): (["str"], "bool", "game().input.wasKeyPressed({0})"),
     ("input", "pointer_down"): ([], "bool", "game().input.pointerDown()"),
@@ -303,7 +318,7 @@ def parse_type(node, fail, records=()):
         if node.id in JAVA or node.id == "None" or node.id in records:
             return node.id
         fail("G2006", "unknown type %r" % node.id, node,
-             fix="Types: int, float, bool, str, Entity, Body, Sprite, Text, Animator, Billboard, GridController, Canvas, Sound, Image, "
+             fix="Types: int, float, bool, str, Entity, Body, Sprite, Text, Animator, Billboard, GridController, Canvas, Health, Talk, Sound, Image, "
                  "Prefab, list[T], "
                  "dict[str, T], Optional[T]")
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):

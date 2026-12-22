@@ -99,6 +99,61 @@ class GradleGenerationTests(unittest.TestCase):
     def test_a_project_for_android_studio_has_no_build_types(self):
         self.assertNotIn("buildTypes", self._app_gradle())
 
+    def test_run_builds_an_apk_the_phone_runs_at_full_speed(self):
+        # A debuggable app runs its code in a slower mode, made for a
+        # debugger: Afterglow opened in 7.1 s against 3.5 s on an emulator
+        # (16-12-2026), and every apkpy run APK was one.
+        gradle = self._app_gradle(debuggable=False)
+        self.assertIn("debug {\n            debuggable false\n        }", gradle)
+
+    def test_run_release_is_not_debuggable_either(self):
+        gradle = self._app_gradle(debuggable=False, debug_key=True)
+        self.assertIn("debuggable false", gradle)
+        self.assertIn("signingConfig signingConfigs.debug", gradle)
+        self.assertEqual(gradle.count("buildTypes {"), 1)
+
+    def test_a_published_build_gets_no_debug_type(self):
+        signing = {"keystore": "C:/keys/app.jks", "store_password": "s",
+                   "key_alias": "app", "key_password": "k"}
+        gradle = self._app_gradle(signing=signing, debuggable=False)
+        self.assertNotIn("debuggable", gradle)
+        self.assertIn("minifyEnabled true", gradle)
+
+
+class RunDebuggableTests(unittest.TestCase):
+    """apkpy run hands debuggable=False down; --debuggable keeps the old APK."""
+
+    def _run(self, *args):
+        from unittest import mock
+        from click.testing import CliRunner
+        from apkpy_lib import cli
+
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def generate(*_a, **kwargs):
+            seen.update(kwargs)
+            raise Stop()
+
+        toolchain = {"jdk_home": "jdk", "sdk": "sdk", "gradle": "gradle", "jdk_major": 17}
+        with mock.patch.object(cli, "_read_writehere", return_value="x = 1\n"), \
+                mock.patch.object(cli, "_load_or_prompt_config",
+                                  return_value={"name": "Speed"}), \
+                mock.patch.object(cli.nb, "discover_toolchain", return_value=toolchain), \
+                mock.patch.object(cli, "_generate_android_project", side_effect=generate), \
+                tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(cli.nb, "apkpy_home", return_value=home):
+            CliRunner().invoke(cli.main, ["run", *args])
+        return seen
+
+    def test_run_is_not_debuggable(self):
+        self.assertIs(self._run().get("debuggable"), False)
+
+    def test_debuggable_flag_keeps_the_old_apk(self):
+        self.assertIs(self._run("--debuggable").get("debuggable"), True)
+
 
 if __name__ == "__main__":
     unittest.main()

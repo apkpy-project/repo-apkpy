@@ -7,7 +7,8 @@ from ... import unsupported
 from ... import i18n as i18n_feature
 from ...features import pinning as pinning_feature
 from ..state import _FN_TARGETS, _I18N, _MUTATED_LISTS
-from ..numeric import _local_numeric_names, _numeric_arg_kind, _numeric_body_names, _numeric_params
+from ..numeric import (_local_numeric_names, _mixed_numeric_params, _numeric_arg_kind,
+                       _numeric_body_names, _numeric_params)
 
 
 class FirstPass:
@@ -216,6 +217,33 @@ class FirstPass:
             self.mutated_lists.add(name)
             _MUTATED_LISTS[0][name] = seed
 
+    def prescan_component_names(self, tree):
+        """The names the module gives components, before any body is read.
+
+        ``def more(): total.count_to(2480)`` written above
+        ``total = label(...)``, as Python allows: read top to bottom,
+        ``total`` was nothing yet, and count_to(), animate() or pop() --
+        which a list has too -- could not be told from a list's method.
+        """
+        from .module_level import COMPONENT_CALLS
+        calls = set(COMPONENT_CALLS) | {'progress'}
+        self.component_names_ahead = {
+            node.targets[0].id for node in getattr(tree, 'body', [])
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id in calls
+        }
+        self.expander_names_ahead = {
+            node.targets[0].id for node in getattr(tree, 'body', [])
+            if isinstance(node, ast.Assign) and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == 'expander'
+        }
+
     def prescan_own_names(self, tree):
         """Names the app defines itself, before any body is read.
 
@@ -331,7 +359,8 @@ class FirstPass:
             # A parameter handed straight to another function -- line(name,
             # cents) calling euros(cents) -- only counts inside the body that
             # already knows it is a number.
-            local_numbers = {name: _local_numeric_names(node, numeric_names, returns)
+            local_numbers = {name: _local_numeric_names(node, numeric_names, returns,
+                                                        params.get(name))
                              for name, node in defs.items()}
             for name, node in defs.items():
                 scope = dict(numeric_names)
@@ -411,6 +440,41 @@ class FirstPass:
 
         self.numeric_params = params
         self.numeric_returns = returns
+        # The floats among them that a call fills with an int, read with the
+        # same calls that settled them.
+        self.numeric_mixed_params = {}
+        for name, node in defs.items():
+            claimed = params.get(name) or {}
+            mixed = {arg for arg in _mixed_numeric_params(
+                         calls.get(name), [a.arg for a in node.args.args])
+                     if claimed.get(arg) is True}
+            if mixed:
+                self.numeric_mixed_params[name] = mixed
+        # The float returns that are floats only because such a parameter is:
+        # inc(3) answers the int 4 and inc(2.5) 3.5, and [inc(3)] held 4.0.
+        # A call of one is a number whose kind its value says, as sum(xs) is
+        # (_NUMBERISH_RETURNS), and so is a return worked out from it, as
+        # feed(x) = inc(x) * 2. Each is read again without those parameters.
+        uncertain = set()
+        while True:
+            known = {k: v for k, v in returns.items() if k not in uncertain}
+            grew = False
+            for name, node in defs.items():
+                if returns.get(name) is not True or name in uncertain:
+                    continue
+                mixed = self.numeric_mixed_params.get(name, set())
+                sure = {a: k for a, k in (params.get(name) or {}).items() if a not in mixed}
+                local = dict(numeric_names)
+                local.update(_local_numeric_names(node, numeric_names, known, sure))
+                local.update(sure)
+                values = [sub.value for sub in ast.walk(node)
+                          if isinstance(sub, ast.Return) and sub.value is not None]
+                if any(_numeric_arg_kind(value, local, known) is None for value in values):
+                    uncertain.add(name)
+                    grew = True
+            if not grew:
+                break
+        self.numeric_uncertain_returns = uncertain
         self.numeric_constant_text = {
             target.id: repr(node.value.value)
             for node in tree.body if isinstance(node, ast.Assign)

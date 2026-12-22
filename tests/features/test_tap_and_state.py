@@ -81,7 +81,7 @@ class ThePreviewer(unittest.TestCase):
             raise unittest.SkipTest(str(exc))
         root.withdraw()
         saved = dict(ui.global_styles)
-        animate, proxy = ui._animate_widget, ui._app
+        proxy = ui._app
         tapped = []
         try:
             ui.global_styles.clear()
@@ -89,7 +89,6 @@ class ThePreviewer(unittest.TestCase):
                 "box": {"background-color": "#222222", "padding": "8px"},
                 "box:selected": {"background-color": "#7C5CFF"},
             })
-            ui._animate_widget = lambda *a, **kw: None
             app = ui.AppPreview.__new__(ui.AppPreview)
             app.root = root
             app._content_width = None
@@ -127,7 +126,7 @@ class ThePreviewer(unittest.TestCase):
             root.update()
             self.assertEqual(tapped, [1])
         finally:
-            ui._animate_widget, ui._app = animate, proxy
+            ui._app = proxy
             ui.global_styles.clear()
             ui.global_styles.update(saved)
             root.destroy()

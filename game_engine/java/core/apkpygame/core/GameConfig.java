@@ -25,7 +25,10 @@ public final class GameConfig {
     public String startScene = "main";
     public int fixedHz = 60;
     public boolean debug;
+    /** The random's seed: the same seed, the same game. 0: a new one for each game (kept in the journal). */
     public long seed = 1;
+    /** The game reads the phone's tilt (TopDownController(input="tilt")): Android starts its accelerometer. */
+    public boolean tilt;
     /** Starting values of the game's variables (score, lives...). */
     public final java.util.Map<String, Double> vars = new java.util.LinkedHashMap<String, Double>();
 
@@ -51,6 +54,7 @@ public final class GameConfig {
         c.fixedHz = (int) Json.num(o, "fixed_hz", c.fixedHz);
         c.debug = Json.bool(o, "debug", false);
         c.seed = (long) Json.num(o, "seed", 1);
+        c.tilt = Json.bool(o, "tilt", false);
         Map<String, Object> vars = Json.obj(o, "vars");
         if (vars != null) {
             for (Map.Entry<String, Object> v : vars.entrySet()) {

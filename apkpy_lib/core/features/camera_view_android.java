@@ -30,7 +30,7 @@ public final class ApkpyCameraView extends FrameLayout implements DefaultLifecyc
     private final PreviewView previewView;
     private final TextView message;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
-    private AppCompatActivity host;
+    private LifecycleOwner host;
     private ActivityResultLauncher<String> permission;
     private ProcessCameraProvider provider;
     private Preview preview;
@@ -60,7 +60,8 @@ public final class ApkpyCameraView extends FrameLayout implements DefaultLifecyc
             return true;
         });
     }
-    public void configure(AppCompatActivity activity,String config,Runnable readyCallback,CaptureResult result,ErrorResult error){
+    /** `activity` is the screen: an Activity, or a tab of the bottom bar. */
+    public <H extends LifecycleOwner & androidx.activity.result.ActivityResultCaller> void configure(H activity,String config,Runnable readyCallback,CaptureResult result,ErrorResult error){
         if(host!=null)throw new IllegalStateException("camera_view already configured");
         host=activity;onReady=readyCallback;onCapture=result;onError=error;
         try{
@@ -68,7 +69,7 @@ public final class ApkpyCameraView extends FrameLayout implements DefaultLifecyc
             zoom=o.getDouble("zoom");mirror=o.getBoolean("mirror");wanted=o.getBoolean("autostart");
             previewView.setScaleType(o.getString("fit").equals("contain")?PreviewView.ScaleType.FIT_CENTER:PreviewView.ScaleType.FILL_CENTER);
         }catch(Exception e){wanted=false;fail("invalid_options",false);}
-        permission=host.registerForActivityResult(new ActivityResultContracts.RequestPermission(),granted->{
+        permission=activity.registerForActivityResult(new ActivityResultContracts.RequestPermission(),granted->{
             requesting=false;
             if(destroyed)return;
             if(granted){if(wanted&&resumed)bind();}

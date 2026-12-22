@@ -241,12 +241,12 @@ def _emit_json_set_items(lines, indent, jv, src_java, title_key, subtitle_key, s
     # The row keeps every column the query returned, plus the title and
     # subtitle the adapter draws: a tapped row's callback reads item["id"]
     # as the Previewer's does. It used to keep only the text shown.
-    lines.append(f"{indent}            org.json.JSONObject _no_{sfx} = new org.json.JSONObject(_jo_{sfx}.toString());")
+    lines.append(f"{indent}            org.json.JSONObject _no_{sfx} = new org.json.JSONObject(ApkpyValues.json(_jo_{sfx}));")
     lines.append(f'{indent}            _no_{sfx}.put("title", _t_{sfx});')
     lines.append(f'{indent}            _no_{sfx}.put("subtitle", _s_{sfx});')
     if rich:
         lines.append(f'{indent}            _no_{sfx}.put("image", _jo_{sfx}.optString("{i_key}", ""));')
-    lines.append(f"{indent}            {jv}_items.add(_no_{sfx}.toString());")
+    lines.append(f"{indent}            {jv}_items.add(ApkpyValues.json(_no_{sfx}));")
     lines.append(f"{indent}        }} else {{")
     if rich:
         lines.append(f"{indent}            org.json.JSONObject _no2_{sfx} = new org.json.JSONObject();")
@@ -1251,19 +1251,6 @@ def _fn_cmds(entry):
     if isinstance(entry, dict):
         return entry.get('cmds') or []
     return entry or []
-
-
-def _cmds_contain_transition(cmds, kind):
-    """True when a navigate asks for this screen transition."""
-    for command in cmds or []:
-        if not isinstance(command, dict):
-            continue
-        if command.get('type') == 'navigate' and command.get('transition') == kind:
-            return True
-        for body_key in _BODY_KEYS:
-            if command.get(body_key) and _cmds_contain_transition(command[body_key], kind):
-                return True
-    return False
 
 
 # Assignment commands, and the Java type each one declares.

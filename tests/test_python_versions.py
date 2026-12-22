@@ -224,6 +224,52 @@ class TheTreeHasOneShape(unittest.TestCase):
         self.assertIsInstance(tree.body.slice.elts[0], ast.Slice)
         self.assertEqual(tree.body.slice.elts[1].value, 1)
 
+    def _to38(self):
+        from apkpy_lib.core import ast_compat
+        index = type("Index", (__import__("ast").AST,), {"_fields": ("value",)})
+        ext = type("ExtSlice", (__import__("ast").AST,), {"_fields": ("dims",)})
+        return ast_compat._To38(index, ext)
+
+    def test_the_way_back_for_compile_on_3_8(self):
+        # module_constants.py compiles the tree to work FIRST = NAMES[0].title()
+        # out at build; 3.8's compile() refuses the 3.9 shape, and on the CI's
+        # 3.8 FIRST was never declared (19-11-2026).
+        import ast
+        import copy
+        from apkpy_lib.core import ast_compat
+        for text in ("d[k]", "x[1:2]", "g[1:2, 3]", "g[1, 2]", "a[b[0]]"):
+            tree = ast.parse(text, mode="eval")
+            back = self._to38().visit(copy.deepcopy(tree))
+            self.assertEqual(ast.dump(ast_compat._To39().visit(back)), ast.dump(tree), text)
+        wrapped = self._to38().visit(ast.parse("d[k]", mode="eval"))
+        self.assertEqual(type(wrapped.body.slice).__name__, "Index")
+        self.assertIsInstance(self._to38().visit(ast.parse("x[1:2]", mode="eval")).body.slice, ast.Slice)
+        self.assertEqual(type(self._to38().visit(ast.parse("g[1:2, 3]", mode="eval")).body.slice).__name__,
+                         "ExtSlice")
+
+    def test_the_translator_parses_and_compiles_through_ast_compat(self):
+        # int_keys.py built v = d[k] with ast.parse: on 3.8 the index came
+        # wrapped and the phone read d[""] (19-11-2026).
+        import ast
+        found = []
+        for path in sorted((ROOT / "apkpy_lib" / "core").rglob("*.py")):
+            if path.name == "ast_compat.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                if isinstance(func, ast.Attribute) and func.attr == "parse" \
+                        and isinstance(func.value, ast.Name) and func.value.id == "ast":
+                    found.append("%s:%d ast.parse" % (path.relative_to(ROOT), node.lineno))
+                if isinstance(func, ast.Name) and func.id == "compile" and node.args:
+                    first = node.args[0]
+                    native = isinstance(first, ast.Call) and getattr(first.func, "attr", None) == "native"
+                    if not native and not isinstance(first, ast.Constant):
+                        found.append("%s:%d compile() of a tree" % (path.relative_to(ROOT), node.lineno))
+        self.assertEqual(found, [], "\n" + "\n".join(found))
+
     def test_the_phone_reads_the_index(self):
         from apkpy_lib.core.compiler import translate_python_to_android
         source = "\n".join((

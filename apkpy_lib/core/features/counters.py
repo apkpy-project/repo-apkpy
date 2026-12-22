@@ -37,7 +37,7 @@ ever hold or give one.
 import ast
 import copy
 
-from .. import unsupported
+from .. import ast_compat, unsupported
 from .sets import _bindings
 
 PREFIX = "_apkpy_counter_"
@@ -347,7 +347,7 @@ class _Rewriter(ast.NodeTransformer):
                 if mark in done:
                     continue
                 done.add(mark)
-                default = ast.parse(kind[1], mode='eval').body
+                default = ast_compat.parse(kind[1], mode='eval').body
                 target = _loc(ast.Subscript(value=_as_load(read.value), slice=copy.deepcopy(key),
                                             ctx=ast.Store()), stmt)
                 test = _loc(ast.Compare(left=copy.deepcopy(key), ops=[ast.NotIn()],

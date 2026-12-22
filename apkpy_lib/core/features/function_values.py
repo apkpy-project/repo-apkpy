@@ -60,6 +60,17 @@ def targets(tree):
     return found
 
 
+def calls_values(tree):
+    """True when the source calls a value: key(x) with key a parameter.
+
+    The call goes through _apkpyCall even when no function of the app is
+    handed on as a value (bisect_left(..., key=None) in the stdlib): the
+    helper has to be there for javac, and with nothing to call it answers
+    as Python does when a value that is not a function is called."""
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == CALL
+               for n in ast.walk(tree))
+
+
 def _bound(statements, params):
     """Names given a value in these statements (not the ones of inner defs)."""
     out = set(params)
@@ -149,7 +160,16 @@ class _Rewriter(ast.NodeTransformer):
 
     def _value(self, node):
         made = self._fn(node)
-        return made if made is not None else self.visit(node)
+        if made is not None:
+            return made
+        if isinstance(node, ast.IfExp):
+            # f = a if n else b: either side is the value. It was left a bare
+            # name, and javac stopped on String.valueOf(a).
+            node.test = self.visit(node.test)
+            node.body = self._value(node.body)
+            node.orelse = self._value(node.orelse)
+            return node
+        return self.visit(node)
 
     def _holds(self, node):
         return self._fn_value(node) or (isinstance(node, ast.Name) and node.id in self.holders)
@@ -161,6 +181,8 @@ class _Rewriter(ast.NodeTransformer):
             return any(self._fn_value(e) for e in node.elts)
         if isinstance(node, ast.Dict):
             return any(self._fn_value(v) for v in node.values)
+        if isinstance(node, ast.IfExp):
+            return self._fn_value(node.body) or self._fn_value(node.orelse)
         return False
 
     def _called_value(self, func):

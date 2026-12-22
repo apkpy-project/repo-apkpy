@@ -12,6 +12,7 @@ them in the order they went in), so the answers compared here never show a
 dict of more than one key, or two counts that tie.
 """
 
+import sys
 import unittest
 
 from apkpy_lib.core.compiler import translate_python_to_android
@@ -84,6 +85,8 @@ run(start_screen=home)
 '''
 
 
+@unittest.skipIf(sys.version_info[:2] < (3, 10),
+                 "Counter.total() is from CPython 3.10; the app uses it")
 class TheAnswersTests(unittest.TestCase):
     def test_the_same_answers_as_cpython(self):
         inputs = ["ab", "", "abcde"]

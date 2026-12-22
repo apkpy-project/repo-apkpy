@@ -11,7 +11,9 @@ import apkpygame.core.render.RenderQueue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The scene's physics, run once per step after the components:
@@ -254,6 +256,9 @@ public final class Physics2D {
                 if (!touching.contains(key)) {
                     tell(a, b);
                     tell(b, a);
+                } else {
+                    still(a, b);
+                    still(b, a);
                 }
             }
         }
@@ -268,6 +273,9 @@ public final class Physics2D {
                 b.bounds();
                 tell(a, b);
                 tell(b, a);
+            } else {
+                still(a, b);
+                still(b, a);
             }
         }
         LongSet t = touching;
@@ -303,10 +311,51 @@ public final class Physics2D {
         }
     }
 
+    /** {@code mine} still touches {@code theirs}: an OnCollide with again runs its actions again in time. */
+    private static void still(Collider mine, Collider theirs) {
+        Entity self = mine.entity(), other = theirs.entity();
+        if (self.isDestroyed() || other.isDestroyed()) return;
+        List<Component> parts = self.components();
+        for (int i = 0; i < parts.size(); i++) {
+            Component comp = parts.get(i);
+            if (comp instanceof OnCollide && ((OnCollide) comp).again > 0) ((OnCollide) comp).touching(other);
+        }
+    }
+
     // ── debug ────────────────────────────────────────────────────────────
 
     /** Collider outlines (game.json "debug": true). */
     public void debugDraw(RenderQueue queue, Mat3 view) {
+        debugDraw(queue, view, -1e12, -1e12, 1e12, 1e12);
+    }
+
+    /** Outlines: the colliders (yellow solid, cyan trigger, green the others) and the solid tiles that touch the
+     * world rectangle x0..x1, y0..y1: one outline for a run of solid tiles in a row, and for the same run in the
+     * rows under it (a block of ground is one box). */
+    public void debugDraw(RenderQueue queue, Mat3 view, double x0, double y0, double x1, double y1) {
+        if (tiles != null) {
+            int c0 = Math.max(0, tiles.col(x0)), c1 = Math.min(tiles.cols - 1, tiles.col(x1));
+            int r0 = Math.max(0, tiles.row(y0)), r1 = Math.min(tiles.rows - 1, tiles.row(y1));
+            // the runs still open, (start << 32 | end) -> the row they began on
+            Map<Long, Integer> open = new LinkedHashMap<Long, Integer>();
+            for (int r = r0; r <= r1 + 1; r++) {
+                Map<Long, Integer> now = new LinkedHashMap<Long, Integer>();
+                int c = c0;
+                while (r <= r1 && c <= c1) {
+                    if (!tiles.solidAt(c, r)) {
+                        c++;
+                        continue;
+                    }
+                    int start = c;
+                    while (c <= c1 && tiles.solidAt(c, r)) c++;
+                    long run = ((long) start << 32) | c;
+                    Integer began = open.remove(run);
+                    now.put(run, began != null ? began : r);
+                }
+                for (Map.Entry<Long, Integer> e : open.entrySet()) tileBox(queue, view, e.getKey(), e.getValue(), r);
+                open = now;
+            }
+        }
         for (Collider c : colliders) {
             if (!c.entity().active || c.entity().isUi()) continue;
             c.bounds();
@@ -321,5 +370,19 @@ public final class Physics2D {
             d.stroke = 1;
             d.color = c.trigger ? 0xFF5CD6FF : c.solid ? 0xFFFFD45C : 0xFF8AFF5C;
         }
+    }
+
+    private void tileBox(RenderQueue queue, Mat3 view, long run, int fromRow, int toRow) {
+        int start = (int) (run >>> 32), end = (int) run;
+        DrawCommand d = queue.add(DrawCommand.Kind.RECT);
+        d.layer = Integer.MAX_VALUE - 2;
+        d.matrix.set(view);
+        d.x = tiles.originX + start * tiles.tileW;
+        d.y = tiles.originY + fromRow * tiles.tileH;
+        d.w = (end - start) * tiles.tileW;
+        d.h = (toRow - fromRow) * tiles.tileH;
+        d.filled = false;
+        d.stroke = 1;
+        d.color = 0xFFFFD45C;
     }
 }

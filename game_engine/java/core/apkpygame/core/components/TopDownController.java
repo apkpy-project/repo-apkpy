@@ -7,7 +7,9 @@ import apkpygame.core.physics2d.Body;
 
 /**
  * Moves in 2D at {@code speed}: towards the finger while it is down (pointer),
- * else with the arrow keys / WASD / TouchButtons. {@code axis} limits it to
+ * else with the arrow keys / WASD / TouchButtons / a Joystick. {@code input}:
+ * "auto" (all of these), "keys" (not the finger) or "tilt" (the phone tilted,
+ * the arrows on a PC). {@code axis} limits it to
  * "x" or "y" (a ship at the bottom of the screen). {@code clamp} keeps it on
  * the game area. With a Body it sets the velocity (and collides), without one
  * it moves the transform.
@@ -15,6 +17,7 @@ import apkpygame.core.physics2d.Body;
 public final class TopDownController extends Component {
     public double speed = 200;
     public String axis = "both";
+    public String input = "auto";
     public boolean pointer = true, clamp = true;
     public double margin = 16;
 
@@ -22,7 +25,8 @@ public final class TopDownController extends Component {
         Input in = game().input;
         Transform2D t = entity().transform;
         double vx = 0, vy = 0;
-        Input.Pointer p = pointer ? firstDown(in) : null;
+        boolean tilt = input.equals("tilt");
+        Input.Pointer p = pointer && input.equals("auto") ? firstDown(in) : null;
         if (p != null) {
             double dx = p.worldX - entity().worldX(), dy = p.worldY - entity().worldY();
             if (axis.equals("x")) dy = 0;
@@ -34,12 +38,15 @@ public final class TopDownController extends Component {
                 vy = dy / dist * v;
             }
         } else {
-            vx = axis.equals("y") ? 0 : in.axisX() * speed;
-            vy = axis.equals("x") ? 0 : in.axisY() * speed;
-            if (vx != 0 && vy != 0) {
-                vx *= 0.70710678118654752;
-                vy *= 0.70710678118654752;
+            double ax = axis.equals("y") ? 0 : tilt ? in.tiltX() : in.axisX();
+            double ay = axis.equals("x") ? 0 : tilt ? in.tiltY() : in.axisY();
+            double length = Math.sqrt(ax * ax + ay * ay);
+            if (length > 1) {                     // two arrows: the same speed as one (a stick is never past 1)
+                ax /= length;
+                ay /= length;
             }
+            vx = ax * speed;
+            vy = ay * speed;
         }
         Body b = entity().get(Body.class);
         if (b != null) {

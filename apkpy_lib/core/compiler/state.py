@@ -30,9 +30,14 @@ _USES_GRADIENT = [False]
 _USES_CODE_EDITOR = [False]
 # A box with shimmer: in its CSS: ApkpyShimmer.java ships.
 _USES_SHIMMER = [False]
+# A container, card or bottom bar with glass: ApkpyGlass.java ships.
+_USES_GLASS = [False]
 # Some screen has a web_page: the start screen warms the WebView up.
 _WARM_WEB = [False]
 _SCREEN_GRADIENTS = [{}]
+# Colour lists a screen's views wear (res/color/<name>.xml): a card's
+# background by state (pressed, disabled), as state_rules.py says.
+_SCREEN_COLORS = [{}]
 _PENDING_TARGETS = [{}]
 _VIEW_COMPS = [{}]
 
@@ -108,6 +113,10 @@ _BOUND_NAMES = [set()]
 # Funcoes da app em que todos os return sao numeros: nome -> is_float. Sem
 # isto, twice(n) + 1 colava os dois textos ("101" para n = 5).
 _NUMERIC_RETURNS = [{}]
+# The app's functions that answer a number whose kind only the value says: a
+# float only because a call hands them an int and another a float (inc(3) is
+# 4, inc(2.5) 3.5). Out of _NUMERIC_RETURNS, so [inc(3)] does not hold 4.0.
+_NUMBERISH_RETURNS = [set()]
 # What the app's own functions answer when every return says the same: name ->
 # 'list', 'dict' or 'text' (_return_kinds). str(evens(xs)) showed the JSON,
 # "[2,4]", and "te" in names() found the letters inside it.
@@ -116,8 +125,14 @@ _KIND_RETURNS = [{}]
 # function -> {parameter: 'list' or 'dict'} (_param_kinds). `if xs:` read the
 # JSON text "[]" as text that is not empty, so an empty list was true.
 _PARAM_KINDS = [{}]
+# The module has a function of its own called t: t("x") is that one, and not
+# the lookup in the table of translations().
+_OWN_T = [False]
 # The functions handed on as values (features/function_values.py).
 _FN_TARGETS = [set()]
+# True when the source calls a value (key(x)): _apkpyCall is written even
+# when _FN_TARGETS is empty (function_values.calls_values).
+_FN_CALLED = [False]
 # Module lists written with numbers only that nothing changes or hands on:
 # name -> 'int', 'float' or 'mixed' (_number_list_kind).
 _FIXED_NUMBER_LISTS = [{}]
@@ -141,3 +156,5 @@ _ASSET_BASE_DIR = [None]
 # The typefaces this transpile declared, so _parse_typography_xml can map
 # font-family onto a resource without threading the transpiler through.
 _TRANSPILE_FONTS = [None]
+# The body's font-family: what every text with no family of its own is in.
+_APP_FONT_FAMILY = [None]

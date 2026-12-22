@@ -456,7 +456,7 @@ class TheMathTests(unittest.TestCase):
         two = _java('    out.set_value(min(4, 2))')
         self.assertIn('_apkpyExtreme(false, String.valueOf(4), String.valueOf(2))', two)
         one = _java('    out.set_value(max([1, 9, 5]))')
-        self.assertIn('_apkpyExtreme(true, String.valueOf(_apkpyJsonArr(1, 9, 5)', one)
+        self.assertIn('_apkpyExtreme(true, String.valueOf(ApkpyValues.json(_apkpyJsonArr(1, 9, 5))', one)
 
     def test_sum_of_whole_numbers_stays_whole(self):
         java = _java('    out.set_value(sum([1, 2, 3]))')
@@ -1321,7 +1321,7 @@ class TheBasicsThatAnsweredWrongTests(unittest.TestCase):
                      module_lines='NAMES = []\n')
         go = java[java.index("private void pythonCallback_go()"):]
         go = go[:go.index("\n    }\n")]
-        self.assertNotIn("_apkpyItems(String.valueOf(_apkpyJsonArr().toString()))", go)
+        self.assertNotIn("_apkpyItems(String.valueOf(ApkpyValues.json(_apkpyJsonArr())))", go)
         self.assertEqual(go.count('ApkpyReactiveState.get("__apkpy_global_NAMES", "[]")'), 2)
 
     # True and False -------------------------------------------------------
@@ -1638,9 +1638,9 @@ class TheListMethodTests(unittest.TestCase):
         java = self._java('    words = sorted(field.get_value().split(","), reverse=True)\n'
                           '    back = reversed(words)\n'
                           '    out.set_value(str(len(words) + len(back)))')
-        self.assertIn('_apkpySort(_apkpyItems(String.valueOf(_apkpySplit(', java)
+        self.assertIn('_apkpySort(ApkpyValues.json(_apkpyItems(String.valueOf(_apkpySplit(', java)
         self.assertIn('), true);', java)
-        self.assertIn('_apkpyReverse(_apkpyItems(String.valueOf(words)).toString())', java)
+        self.assertIn('_apkpyReverse(ApkpyValues.json(_apkpyItems(String.valueOf(words))))', java)
 
     def test_reversed_range_counts_down(self):
         java = self._java('    t = ""\n    for i in reversed(range(3)):\n'
@@ -2020,7 +2020,7 @@ class TheComprehensionTests(unittest.TestCase):
     def test_a_list_comprehension_is_its_loop(self):
         java = self._java('    names = [p.upper() for p in field.get_value().split(",") if p]\n'
                           '    out.set_value(str(len(names)))')
-        self.assertIn('String names = _apkpyJsonArr().toString();', java)
+        self.assertIn('String names = ApkpyValues.json(_apkpyJsonArr());', java)
         self.assertIn('names = _apkpyListAppend(String.valueOf(names), ', java)
         self.assertIn('String _apkpy_c1 = _apkpyFromJson(', java)
 
@@ -2035,7 +2035,7 @@ class TheComprehensionTests(unittest.TestCase):
 
     def test_one_inside_a_line_is_worked_out_on_the_line_before(self):
         java = self._java('    out.set_value(", ".join([w + "!" for w in ITEMS]))')
-        self.assertIn('String _apkpy_c1 = _apkpyJsonArr().toString();', java)
+        self.assertIn('String _apkpy_c1 = ApkpyValues.json(_apkpyJsonArr());', java)
         self.assertIn('_apkpyJoin(String.valueOf(", "), String.valueOf(_apkpy_c1))', java)
 
     def test_a_list_read_by_its_own_comprehension(self):
@@ -2491,7 +2491,7 @@ class TheTupleTests(unittest.TestCase):
 
     def test_a_tuple_written_out_is_translated(self):
         java = self._java('    pair = (1, 2)\n    out.set_value(str(pair[0]))')
-        self.assertIn('String pair = _apkpyJsonArr(1, 2).toString();', java)
+        self.assertIn('String pair = ApkpyValues.json(_apkpyJsonArr(1, 2));', java)
 
     def test_str_of_a_tuple_has_round_brackets(self):
         java = self._java('    pair = (field.get_value(), 1)\n    out.set_value(str(pair))')

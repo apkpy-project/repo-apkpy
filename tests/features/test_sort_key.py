@@ -9,6 +9,7 @@ compared as text, keys worked out from the items before a call on the same
 line reordered them, a float key that came back whole.
 """
 
+import sys
 import unittest
 
 from test_classes import HEAD, TOOLING, _cpython, _generated
@@ -142,6 +143,9 @@ button("4", id="b4", command=objects, screen=home)
 '''
 
 
+@unittest.skipIf(sys.version_info[:2] < (3, 12),
+                 "min() of nothing says 'iterable argument is empty' from CPython 3.12 "
+                 "on, as the phone does; 3.11 and earlier say 'arg is an empty sequence'")
 class TheSortAnswersTests(unittest.TestCase):
     """The generated Java orders what CPython orders, button by button."""
 

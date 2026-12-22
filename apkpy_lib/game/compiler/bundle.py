@@ -104,8 +104,10 @@ class _Writer:
                 out[key] = self.words.get(value.key, value.key)
             elif field["type"] == "image" and isinstance(value, (AtlasRef, SheetRef)):
                 out[key] = self.image_path(value)
-                if c.type in ("Sprite", "Canvas"):
+                if c.type in ("Sprite", "Canvas") or (c.type == "Icons" and name == "image"):
                     out["region"] = self.frame(value, c.values.get("frame", 0))
+                if c.type == "Icons" and name == "empty":
+                    out["empty_region"] = self.frame(value, c.values.get("empty_frame", 0))
                 if c.type == "Billboard" and isinstance(value, SheetRef):
                     out["frame_size"] = [value.frame_w, value.frame_h]
             elif field["type"] == "tilemap":
@@ -156,8 +158,8 @@ class _Writer:
         return out
 
 
-def write(model, project, app=None):
-    """app: what compiler.app read from writehere.py (texts), or None."""
+def write(model, project, app=None, needs=None):
+    """app: what compiler.app read from writehere.py (texts), or None. needs: build.device_needs (vibrate, tilt)."""
     out = project.bundle_dir
     if os.path.isdir(out):
         shutil.rmtree(out)
@@ -198,6 +200,9 @@ def write(model, project, app=None):
         game["font"] = model.font.path
     if model.pixel_scale:
         game["pixel_scale"] = True
+    for need, used in sorted((needs or {}).items()):
+        if used:
+            game[need] = True                         # tilt: the accelerometer; vibrate: the permission (pack.py)
     w.dump("game.json", game)
     for path, measures in model.fonts.items():
         w.dump(path + ".json", measures)

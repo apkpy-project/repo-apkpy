@@ -64,6 +64,8 @@ class MultiScreenTranspiler(
         # gente é texto", que era o comportamento anterior.
         self.numeric_params = {}
         self.numeric_returns = {}
+        self.numeric_mixed_params = {}
+        self.numeric_uncertain_returns = set()
         # Observable values declared with state(...). The generated Android
         # runtime keeps them process-wide so navigation does not lose data.
         self.reactive_states = {}
@@ -76,6 +78,10 @@ class MultiScreenTranspiler(
         self.permission_callbacks = {}
         # Comandos de inicialização a nível de módulo (storage.get + set_value no topo)
         self.module_init_cmds = []
+        # NAME = call() at the top of the file that no branch of visit_Assign
+        # knows: left out of the Java. module_flow.refuse_dropped_reads asks the
+        # Java afterwards whether a function reads it undeclared.
+        self.dropped_top_values = []
         # Constantes de string definidas a nível de módulo (ex: API_KEY = "...")
         self.string_constants = {}
         # Funções usadas como callbacks assíncronos cujo 1.º argumento é sempre

@@ -5,6 +5,8 @@ import re
 
 from ...layout_engine import box_shorthand, corner_radii
 from ... import theme as _theme
+from ...theme_roles import EXTRA_ROLES as _EXTRA_ROLES
+from ... import type_roles as _type_roles
 from ...theme import (
     component_style, letter_spacing_em, line_spacing_extra, normalize_text_align,
     normalize_text_transform,
@@ -12,7 +14,8 @@ from ...theme import (
 from ...diagnostics import Diagnostic, report_diagnostic
 from .. import unsupported
 
-from .state import _APP_THEME, _TRANSPILE_FONTS
+from ... import fonts as _fonts
+from .state import _APP_FONT_FAMILY, _APP_THEME, _TRANSPILE_FONTS
 
 
 def _parse_radius(style_dict):
@@ -50,6 +53,8 @@ def _get_style_fg(style_dict):
 
 def _get_style_pressed_color(style_dict):
     val = style_dict.get('pressed-color')
+    if isinstance(val, _theme.StateShade):
+        return val
     return _resolve_color(val) if val else None
 
 def _get_style_border_color(style_dict):
@@ -293,6 +298,10 @@ def _casts_a_shadow(xml):
 _FLUSH_BOTTOM = re.compile(r'apkpy-child;[^"]*position=absolute[^"]*;bottom=0(?:px|dp)?[;"]')
 
 
+_UNCLIPPED_SCROLL = re.compile(
+    r'<(?:androidx\.core\.widget\.Nested)?ScrollView\b[^>]*android:clipToPadding="false"')
+
+
 def _open_shadow_clipping(xml):
     """Stop the screen root from clipping a child's shadow away.
 
@@ -309,8 +318,14 @@ def _open_shadow_clipping(xml):
     if close < 0:
         return xml
     tag = xml[opening.start():close]
+    attributes = ('clipToPadding', 'clipChildren')
+    if 'fitsSystemWindows="true"' in tag and _UNCLIPPED_SCROLL.search(xml):
+        # A scroll that leaves its padding open (the floating bottom bar's
+        # room) is held in only by this root clipping it to its box: opened
+        # too, what scrolled up was drawn on under the status bar.
+        attributes = ('clipToPadding',)
     wanted = ''
-    for attribute in ('clipToPadding', 'clipChildren'):
+    for attribute in attributes:
         if attribute not in tag:
             wanted += ' android:%s="false"' % attribute
     if not wanted:
@@ -399,13 +414,31 @@ _FONT_FAMILY_MAP_ANDROID = {
 }
 
 
-def _android_font_resource(style_dict):
-    """@font/<family> when the app registered this family, else None."""
+def _registered_font(style_dict):
+    """The font() entry of this style's family, or None."""
     registry = _TRANSPILE_FONTS[0]
     if registry is None:
         return None
-    entry = registry.lookup(style_dict.get('font-family', ''))
+    return registry.lookup(style_dict.get('font-family', ''))
+
+
+def _android_font_resource(style_dict):
+    """@font/<family> when the app registered this family, else None."""
+    entry = _registered_font(style_dict)
     return '@font/' + entry['resource'] if entry else None
+
+
+def _app_font():
+    """What every text with no family of its own is written in, for the
+    theme: ``@font/inter``, ``serif``, ``monospace`` -- or None, the system's."""
+    family = _APP_FONT_FAMILY[0]
+    if not family:
+        return None
+    resource = _android_font_resource({'font-family': family})
+    if resource:
+        return resource
+    generic = _parse_font_family_android({'font-family': family})
+    return generic if generic in ('serif', 'monospace') else None
 
 
 def _parse_font_family_android(style_dict):
@@ -447,14 +480,16 @@ def _body_text_size():
     return _theme.default_text_size(theme.tokens if theme is not None else None)
 
 
-def _parse_typography_xml(style_dict, default_size=None, indent='        '):
+def _parse_typography_xml(style_dict, default_size=None, indent='        ',
+                          default_weight=None):
     """
     Devolve uma string com os atributos android de tipografia prontos a injetar no XML.
     Exemplo: '\n        android:textSize="18sp"\n        android:fontFamily="sans-serif"'
 
     ``default_size=None`` means the ramp's body step; ``0`` means no size
     attribute at all, which is what a component whose parent sets the size
-    wants.
+    wants. ``default_weight`` is the weight a typeface of the app's own takes
+    when the style names none: Material's button is medium.
     """
     if default_size is None:
         default_size = _body_text_size()
@@ -465,18 +500,34 @@ def _parse_typography_xml(style_dict, default_size=None, indent='        '):
     elif default_size:
         attrs.append(f'android:textSize="{default_size}sp"')
 
-    resource = _android_font_resource(style_dict)
-    if resource:
+    entry = _registered_font(style_dict)
+    # No family of its own: the app's, which the theme gives it at 400 and
+    # 700. A weight between them is a family of its own, so it is named.
+    inherited = entry is None and not style_dict.get('font-family')
+    if inherited:
+        entry = _registered_font({'font-family': _APP_FONT_FAMILY[0]})
+    if entry:
         # app:, not android:. AppCompat resolves @font/ from API 16 up;
         # the framework attribute only learned to at 26, and this
-        # project generates minSdk 24.
-        attrs.append(f'app:fontFamily="{resource}"')
+        # project generates minSdk 24. A weight between regular and bold is
+        # a family of its own (fonts.android_text).
+        resource, weight = _fonts.android_text(
+            entry,
+            _fonts.css_weight(style_dict.get('font-weight') or default_weight),
+            str(style_dict.get('font-style', '')).strip().lower() == 'italic')
+        if not inherited or resource != entry['resource']:
+            attrs.append(f'app:fontFamily="@font/{resource}"')
     else:
         family = _parse_font_family_android(style_dict)
+        # 500 and the other weights between regular and bold are typefaces
+        # of their own on Android: textStyle only knows bold.
+        between = _type_roles.system_family(style_dict.get('font-weight'))
+        if between and family in (None, 'sans-serif'):
+            family = between
         if family:
             attrs.append(f'android:fontFamily="{family}"')
+        weight = _parse_font_weight(style_dict)
 
-    weight = _parse_font_weight(style_dict)
     if weight:
         attrs.append(f'android:textStyle="{weight}"')
 
@@ -734,7 +785,7 @@ _THEMED_COLOR_TOKENS = (
     'primary', 'secondary', 'background', 'surface', 'text', 'text_secondary',
     'on_primary', 'error', 'success', 'border', 'nav_indicator',
     'surface_low', 'surface_high', 'border_subtle',
-)
+) + _EXTRA_ROLES
 
 
 def _color_resource(value):

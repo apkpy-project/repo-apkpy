@@ -8,14 +8,19 @@ from ...features import choice as choice_feature
 from .... import choice_rules as _choice_rules
 from ...features import field as field_feature
 from ...features import shimmer as shimmer_feature
+from ...features import glass as glass_feature
 from ...features import web_page as web_page_feature
 from ...features import draw_pad as draw_pad_feature
+from ...features import motion as motion_feature
+from ...features import press as press_feature
 from ...features import keyboard as keyboard_feature
 from .... import draw_pad_rules as _draw_pad_rules
 from ...features import code_editor as code_editor_feature
 from .... import field_rules as _field_rules
 from ...features import zoom as zoom_feature
 from ...features import gestures as gestures_feature
+from ...features import list_motion as list_motion_feature
+from ...features import expander as expander_feature
 from .... import chart_rules as _chart_rules
 from ...features import feeds as feeds_feature
 from ...features import view_state as view_state_feature
@@ -24,7 +29,7 @@ from ...style_parser import wants_code_copy
 from ....layout_engine import line_count
 from .... import motion
 from ....theme import badge_at_end, card_text_colors, component_style, input_accent_color
-from ..state import _USES_CODE_EDITOR, _USES_SHIMMER
+from ..state import _USES_CODE_EDITOR, _USES_GLASS, _USES_SHIMMER
 from ..style import (
     _color_java, _content_ink, _get_style_bg, _get_style_border_color, _get_style_fg,
     _has_filter_grayscale, _image_blur_amount, _image_component_style, _ink_parent_backgrounds,
@@ -71,19 +76,42 @@ class Components:
             
         return typo_lines
 
-    def _inject_animation(self, jv, style_dict):
-        lines = self.lines
-        anim_name = style_dict.get('animation-name')
-        if anim_name:
-            safe_name = anim_name.lower().replace('-', '_')
-            # Shared parser: stripping non-digits turned "0.5s" into 5ms, and
-            # the default was 1000ms here against 600ms in the Previewer.
-            duration = motion.parse_duration(
-                style_dict.get('animation-duration'), 600)
-            lines.append(f"        Animation anim_{jv} = AnimationUtils.loadAnimation(this, R.anim.{safe_name});")
-            lines.append(f"        anim_{jv}.setDuration({duration});")
-            lines.append(f"        {jv}.startAnimation(anim_{jv});")
-            lines.append("")
+    def _keyframes_in_on_create(self):
+        """The @keyframes of every component of the screen, started in onCreate.
+
+        One pass over all of them (core/features/motion.py): before 1.16 only
+        buttons, rows, labels, fields and cards were asked, and a picture or a
+        box with an animation-name did nothing on the phone. The Previewer
+        starts the same in _render_comp.
+        """
+        for comp in self.all_comps_flat:
+            jv = comp.get('_java_var')
+            if not jv:
+                continue
+            found = motion_feature.keyframes_of(comp, self.styles, self.keyframes)
+            if not found:
+                continue
+            view = field_feature.box_id(jv) if field_feature.boxed(comp) else jv
+            self.lines.append(motion_feature.java_keyframes("        ", view, *found))
+
+    def _haptics_of(self):
+        """The views with ``haptic: tick`` (core/features/press.py)."""
+        found = []
+        for comp in self.all_comps_flat:
+            jv = comp.get('_java_var')
+            ctype = comp.get('comp_type')
+            if not jv or ctype not in ('button', 'container', 'card', 'list_row'):
+                continue
+            style = component_style(
+                self.styles, ctype, comp.get('id'), include_body=False,
+                variant=comp.get('variant') if ctype in ('button', 'card') else None)
+            if press_feature.ticks(comp, style):
+                found.append(jv)
+        return found
+
+    def _haptics_in_on_create(self):
+        for jv in self._haptics_of():
+            self.lines.append("        _apkpyTick(R.id.%s);" % jv)
 
     def _gen_java_comps(self, comp_list, parent_jv, indent="        "):
         styles = self.styles
@@ -102,16 +130,12 @@ class Components:
                 )
 
                 lines.append(f"{indent}Button {jv} = findViewById(R.id.{jv});")
-                self._inject_animation(jv, comp_style)
 
             elif ctype == 'list_row':
                 self.cnt['lrow'] += 1
                 jv = f"lrow{self.cnt['lrow']}"
                 comp['_java_var'] = jv
                 lines.append(f"{indent}View {jv} = findViewById(R.id.{jv});")
-                self._inject_animation(
-                    jv, component_style(styles, 'list_row', comp.get('id')),
-                )
 
             elif ctype == 'label':
                 self.cnt['lbl'] += 1
@@ -123,7 +147,6 @@ class Components:
                 )
 
                 lines.append(f"{indent}TextView {jv} = findViewById(R.id.{jv});")
-                self._inject_animation(jv, comp_style)
 
             elif ctype in ('inputs', 'input_field'):
                 self.cnt['inp'] += 1
@@ -136,7 +159,6 @@ class Components:
                     comp_id = comp.get('id')
                     comp_style = component_style(styles, 'inputs', comp_id)
                     lines.append(f"{indent}EditText {jv} = findViewById(R.id.{jv});")
-                    self._inject_animation(jv, comp_style)
                     if field_feature.boxed(comp):
                         lines.extend(field_feature.java_setup(
                             indent, comp, jv,
@@ -155,8 +177,8 @@ class Components:
                     fg_hex  = _resolve_color(fg_raw)
                     acc_hex = _resolve_color(acc_raw)
                     lines.append(f"{indent}final SwitchCompat {jv} = findViewById(R.id.{jv});")
-                    lines.append(f"{indent}{jv}.setTextColor(android.graphics.Color.parseColor(\"{fg_hex}\"));")
-                    lines.append(f"{indent}final int {jv}_acc = android.graphics.Color.parseColor(\"{acc_hex}\");")
+                    lines.append(f"{indent}{jv}.setTextColor({_color_java(fg_hex)});")
+                    lines.append(f"{indent}final int {jv}_acc = {_color_java(acc_hex)};")
                     lines.append(f"{indent}int[][] {jv}_sw_st = {{{{android.R.attr.state_checked}}, {{}}}};")
                     lines.append(f"{indent}{jv}.setThumbTintList(new android.content.res.ColorStateList({jv}_sw_st, new int[]{{ {jv}_acc, 0xFFBDBDBD }}));")
                     lines.append(f"{indent}{jv}.setTrackTintList(new android.content.res.ColorStateList({jv}_sw_st, new int[]{{({jv}_acc & 0x00FFFFFF) | 0x80000000, 0xFFE0E0E0}}));")
@@ -362,6 +384,10 @@ class Components:
                 if comp.get('on_click'):
                     lines.append(f"{indent}{jv}.setOnItemClick(_item -> pythonCallback_{comp['on_click']}(_item));")
 
+            elif ctype == 'expander_head':
+                self.cnt['exp'] = self.cnt.get('exp', 0) + 1
+                comp['_java_var'] = f"exp{self.cnt['exp']}"
+
             elif ctype == 'container' and comp.get('_pager'):
                 self.cnt['pager'] = self.cnt.get('pager', 0) + 1
                 _pager_number = self.cnt['pager']
@@ -399,14 +425,33 @@ class Components:
                         indent, jv, _shine,
                         _parse_radius(component_style(styles, 'container', comp.get('id'),
                                                       include_body=False)),
-                        lambda c: str(_resolve_color(c)))
+                        lambda c: str(_resolve_color(c)),
+                        styles.get('__theme__', {}).get('motion'))
                     if _shine_lines:
                         _USES_SHIMMER[0] = True
                         lines.extend(_shine_lines)
+                _glass_lines = glass_feature.setup_java(
+                    indent, f"findViewById(R.id.{jv})",
+                    component_style(styles, 'container', comp.get('id'), include_body=False),
+                    styles.get('__theme__', {}), _color_java, _resolve_color)
+                if _glass_lines:
+                    _USES_GLASS[0] = True
+                    lines.extend(_glass_lines)
 
                 # Recurse into children
                 if comp.get('children'):
                     self._gen_java_comps(comp['children'], jv, indent)
+                if comp.get('_expander'):
+                    if '_ink_parents' not in _vc_ink_cache:
+                        _vc_ink_cache['_ink_parents'] = _ink_parent_backgrounds(self.components, styles)
+                    _box_style = component_style(styles, 'container', comp.get('id'), include_body=False)
+                    _title_ink = _get_style_fg(_box_style) or _content_ink(
+                        styles, _get_style_bg(_box_style),
+                        component_style(styles, None, self.screen_id),
+                        _vc_ink_cache['_ink_parents'].get(id(comp)))['text']
+                    lines.extend(expander_feature.java_setup(
+                        comp, indent, _color_java(_title_ink),
+                        (styles.get('__theme__') or {}).get('motion')))
 
             elif ctype in ('markdown', 'rich_text'):
                 # Same gap as the container: the view is in the layout as
@@ -429,7 +474,12 @@ class Components:
                     f"{indent}com.google.android.material.card.MaterialCardView "
                     f"{jv} = findViewById(R.id.{jv});"
                 )
-                self._inject_animation(jv, comp_style)
+                _glass_lines = glass_feature.setup_java(
+                    indent, jv, comp_style, styles.get('__theme__', {}), _color_java,
+                    _resolve_color, radius_dp=_parse_radius(comp_style))
+                if _glass_lines:
+                    _USES_GLASS[0] = True
+                    lines.extend(_glass_lines)
                 if comp.get('children'):
                     self._gen_java_comps(comp['children'], jv, indent)
 
@@ -848,6 +898,8 @@ class Components:
                         self.json_item_callbacks or set())
                     lines.append(f"{indent}{jv}.setAdapter({jv}Adapter);")
                     feeds_feature.emit_setup(lines, indent, comp)
+                    list_motion_feature.emit_setup(lines, indent, comp,
+                                                   (styles.get('__theme__') or {}).get('motion'))
                     gestures_feature.emit_setup(lines, indent, comp,
                                                 styles.get('__theme__', {}) or {})
                     if comp.get('_py_var') in self._search_target_pyvars:
@@ -944,6 +996,8 @@ class Components:
                     lines.append(f"{indent}{jv}Adapter.setBadgeEnd(true);")
                 lines.append(f"{indent}{jv}.setAdapter({jv}Adapter);")
                 feeds_feature.emit_setup(lines, indent, comp)
+                list_motion_feature.emit_setup(lines, indent, comp,
+                                               (styles.get('__theme__') or {}).get('motion'))
                 gestures_feature.emit_setup(lines, indent, comp,
                                             styles.get('__theme__', {}) or {})
                 if comp.get('_py_var') in self._search_target_pyvars:

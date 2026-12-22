@@ -16,6 +16,12 @@ import tkinter as tk
 
 from .. import sheet_rules as rules
 
+
+def _motion_off():
+    """Theme(motion="none"): the sheet is there at once, as on the phone."""
+    from .. import motion, ui
+    return motion.is_disabled(ui._motion_preset())
+
 # The colour the window manager treats as see-through, for the corners.
 _SEE_THROUGH = '#010203'
 _FRAME_MS = 16
@@ -240,6 +246,8 @@ class Sheet:
                 pass
             self._job = None
         began = time.time()
+        if _motion_off():
+            duration = 0
 
         def step():
             try:

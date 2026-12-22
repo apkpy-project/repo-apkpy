@@ -30,6 +30,8 @@ import builtins
 import copy
 import math
 
+from .. import ast_compat
+
 _BUILTINS = (
     'abs', 'all', 'any', 'bin', 'bool', 'chr', 'dict', 'divmod', 'enumerate',
     'filter', 'float', 'format', 'frozenset', 'hex', 'int', 'isinstance', 'len',
@@ -249,7 +251,7 @@ def _work_out(node, env, math_names):
     for name in math_names:
         scope[name] = math
     try:
-        value = eval(compile(ast.fix_missing_locations(ast.Expression(body=copy.deepcopy(node))),
+        value = eval(compile(ast_compat.native(ast.fix_missing_locations(ast.Expression(body=copy.deepcopy(node)))),
                              '<module value>', 'eval'), scope)
     except Exception:
         return False, None

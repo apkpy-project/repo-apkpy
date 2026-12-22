@@ -1,0 +1,7 @@
+google_fonts.json.gz is a list, not typefaces: the name, size and Git SHA-1 of
+every font and licence file of https://github.com/google/fonts at one fixed
+commit, read through GitHub's listings by tools/build_google_index.py.
+
+font(google="...") fetches the files an app asks for from that commit. Each
+family has its own licence (SIL Open Font License, Apache License 2.0 or
+Ubuntu Font Licence), and ApkPy puts its text into the app with the typeface.

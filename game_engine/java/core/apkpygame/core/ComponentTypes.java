@@ -8,10 +8,17 @@ import apkpygame.core.components.GridController;
 import apkpygame.core.components.Plane;
 import apkpygame.core.components.Emitter;
 import apkpygame.core.components.Follow;
+import apkpygame.core.components.Health;
+import apkpygame.core.components.Icons;
+import apkpygame.core.components.Shooter;
+import apkpygame.core.components.Talk;
 import apkpygame.core.components.Lifetime;
 import apkpygame.core.components.Mover;
 import apkpygame.core.components.OnCollide;
 import apkpygame.core.components.OnTap;
+import apkpygame.core.components.OnSwipe;
+import apkpygame.core.components.Joystick;
+import apkpygame.core.components.Parallax;
 import apkpygame.core.components.Patrol;
 import apkpygame.core.components.PlatformerController;
 import apkpygame.core.components.Shape;
@@ -56,6 +63,14 @@ public final class ComponentTypes {
     static apkpygame.core.render.Texture optionalTexture(Map<String, Object> o, String key, Game game) {
         String path = Json.str(o, key, null);
         return path == null || path.isEmpty() ? null : game.assets.texture(path);
+    }
+
+    /** A region [x, y, w, h] of the bundle (a frame of a sheet or an atlas), or null for the whole image. */
+    static int[] region(Map<String, Object> o, String key) {
+        java.util.List<Object> r = Json.list(o, key);
+        if (r.size() != 4) return null;
+        return new int[]{((Number) r.get(0)).intValue(), ((Number) r.get(1)).intValue(),
+                ((Number) r.get(2)).intValue(), ((Number) r.get(3)).intValue()};
     }
 
     private ComponentTypes() { }
@@ -428,6 +443,7 @@ public final class ComponentTypes {
                 OnCollide c = new OnCollide();
                 c.tag = Json.str(o, "tag", "");
                 c.side = Json.str(o, "side", "any");
+                c.again = Json.num(o, "again", 0);
                 c.actions.addAll(Actions.read(Json.list(o, "actions"), game));
                 return c;
             }
@@ -450,7 +466,41 @@ public final class ComponentTypes {
                 t.pointer = Json.bool(o, "pointer", true);
                 t.clamp = Json.bool(o, "clamp", true);
                 t.margin = Json.num(o, "margin", 16);
+                t.input = Json.str(o, "input", "auto");
                 return t;
+            }
+        });
+        register("Joystick", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Joystick j = new Joystick();
+                j.radius = Json.num(o, "radius", 48);
+                j.color = Color.parse(Json.str(o, "color", null), Color.WHITE);
+                j.alpha = Json.num(o, "alpha", 0.5);
+                j.deadZone = Json.num(o, "dead_zone", 0.15);
+                j.layer = (int) Json.num(o, "layer", 0);
+                return j;
+            }
+        });
+        register("OnSwipe", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                OnSwipe s = new OnSwipe();
+                s.direction = Json.str(o, "direction", "any");
+                s.distance = Json.num(o, "distance", 30);
+                s.time = Json.num(o, "time", 0.5);
+                s.actions.addAll(Actions.read(Json.list(o, "actions"), game));
+                return s;
+            }
+        });
+        register("Parallax", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Parallax p = new Parallax(game.assets.texture(Json.str(o, "image", "")));
+                p.factor = Json.num(o, "factor", 0.5);
+                p.repeat = Json.str(o, "repeat", "x");
+                p.layer = (int) Json.num(o, "layer", -100);
+                p.order = (int) Json.num(o, "order", 0);
+                p.alpha = Json.num(o, "alpha", 1);
+                p.smooth = !"nearest".equals(Json.str(o, "filter", "linear"));
+                return p;
             }
         });
         register("Follow", new Reader() {
@@ -460,6 +510,7 @@ public final class ComponentTypes {
                 f.tag = Json.str(o, "tag", "");
                 f.speed = Json.num(o, "speed", 80);
                 f.stop = Json.num(o, "stop", 4);
+                f.range = Json.num(o, "range", 0);
                 return f;
             }
         });
@@ -645,6 +696,84 @@ public final class ComponentTypes {
                 if (!o.containsKey("block")) g.block.add("solid");
                 for (Object t : tags) g.block.add(String.valueOf(t));
                 return g;
+            }
+        });
+        register("Health", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Health h = new Health();
+                h.hp = Json.num(o, "hp", 3);
+                h.max = Json.num(o, "max", 0);
+                h.var = Json.str(o, "var", "");
+                h.invulnerable = Json.num(o, "invulnerable", 0.5);
+                h.blink = Json.bool(o, "blink", true);
+                h.onHurt.addAll(Actions.read(Json.list(o, "on_hurt"), game));
+                h.onDeath.addAll(Actions.read(Json.list(o, "on_death"), game));
+                return h;
+            }
+        });
+        register("Shooter", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Shooter s = new Shooter();
+                s.template = Json.obj(o, "bullet");
+                s.every = Json.num(o, "every", 0.5);
+                s.speed = Json.num(o, "speed", 200);
+                double[] dir = Json.pair(o, "direction", 0, -1);
+                s.dirX = dir[0];
+                s.dirY = dir[1];
+                s.aim = Json.str(o, "aim", "");
+                s.range = Json.num(o, "range", 0);
+                s.key = Json.str(o, "key", "");
+                s.face = Json.bool(o, "face", false);
+                s.turn = Json.bool(o, "turn", false);
+                s.delay = Json.num(o, "delay", 0);
+                double[] off = Json.pair(o, "offset", 0, 0);
+                s.offsetX = off[0];
+                s.offsetY = off[1];
+                String sound = Json.str(o, "sound", null);
+                if (sound != null && !sound.isEmpty()) {
+                    game.assets.get("sound", sound);          // loaded with the scene, ready on the first shot
+                    s.sound = sound;
+                }
+                s.volume = Json.num(o, "volume", 1);
+                return s;
+            }
+        });
+        register("Talk", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Talk t = new Talk();
+                for (Object line : Json.list(o, "lines")) t.lines.add(String.valueOf(line));
+                t.start = Json.str(o, "start", "tap");
+                t.who = Json.str(o, "who", "player");
+                t.range = Json.num(o, "range", 32);
+                t.size = Json.num(o, "size", 10);
+                t.speed = Json.num(o, "speed", 40);
+                t.color = Color.parse(Json.str(o, "color", null), t.color);
+                t.box = Color.parse(Json.str(o, "box", null), t.box);
+                t.line = Color.parse(Json.str(o, "line", null), t.line);
+                t.again = Json.bool(o, "again", true);
+                t.pause = Json.bool(o, "pause", true);
+                t.layer = (int) Json.num(o, "layer", 50);
+                t.onEnd.addAll(Actions.read(Json.list(o, "on_end"), game));
+                return t;
+            }
+        });
+        register("Icons", new Reader() {
+            @Override public Component read(Map<String, Object> o, Game game) {
+                Icons i = new Icons();
+                i.var = Json.str(o, "var", "");
+                i.setImage(game.assets.texture(Json.str(o, "image", "")), region(o, "region"));
+                String empty = Json.str(o, "empty", null);
+                if (empty != null && !empty.isEmpty()) i.setEmpty(game.assets.texture(empty), region(o, "empty_region"));
+                i.max = (int) Json.num(o, "max", 0);
+                i.gap = Json.num(o, "gap", 2);
+                double[] pivot = Json.pair(o, "pivot", 0, 0.5);
+                i.pivotX = pivot[0];
+                i.pivotY = pivot[1];
+                i.alpha = Json.num(o, "alpha", 1);
+                i.layer = (int) Json.num(o, "layer", 0);
+                i.order = (int) Json.num(o, "order", 0);
+                i.smooth = "linear".equals(Json.str(o, "filter", "nearest"));
+                return i;
             }
         });
         register("TouchButton", new Reader() {

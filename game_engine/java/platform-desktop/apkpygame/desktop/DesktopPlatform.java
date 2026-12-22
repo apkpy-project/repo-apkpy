@@ -52,8 +52,24 @@ final class DesktopPlatform implements Platform {
         return renderer;
     }
 
+    /** The Studio's scene editor shows the whole world: game.json is read with this "scale" (null: as written). */
+    String scale;
+
     @Override public AssetSource assets() {
-        return folder(bundle);
+        final AssetSource files = folder(bundle);
+        if (scale == null) return files;
+        return new AssetSource() {
+            @Override public byte[] read(String path) throws IOException {
+                if (!path.equals("game.json")) return files.read(path);
+                Map<String, Object> game = Json.parseObject(new String(files.read(path), "UTF-8"));
+                game.put("scale", scale);
+                return Json.stringify(game).getBytes("UTF-8");
+            }
+
+            @Override public boolean exists(String path) {
+                return files.exists(path);
+            }
+        };
     }
 
     static AssetSource folder(final File root) {

@@ -8,6 +8,7 @@ from ..features import unpacking as unpacking_feature
 from ..features import item_assignment as item_feature
 from ..features import sets as sets_feature
 from ..features import counters as counters_feature
+from ..features import function_values as function_values_feature
 
 from .state import (
     _BOUND_NAMES, _FIXED_NUMBER_LISTS, _GLOBALS, _IMPORTED_NAMES, _KIND_RETURNS, _MODULE_KINDS,
@@ -200,6 +201,26 @@ def _function_return_kind(fn):
     return kind if kind in ('list', 'dict', 'text') else None
 
 
+def _replaced_first(body, name):
+    """True when the first statement of *body* that mentions *name* is
+    ``name = <value>`` at the top level of the body.
+
+    The value the call gave is then read only on the right of that line, and
+    the name holds what the body gives it from there on: statistics.quantiles
+    starts with ``data = sorted(data)``, so data is a list whatever the call
+    passed, and its ``return data * (n - 1)`` returns one. Read with the call's
+    unknown value as well, data was 'other', the function's answer was not
+    known to be a list, and str() of it showed the JSON, [10,10,10].
+    """
+    for statement in body:
+        if not any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(statement)):
+            continue
+        return (isinstance(statement, ast.Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], ast.Name)
+                and statement.targets[0].id == name)
+    return False
+
+
 def _body_kinds(fn):
     """(name -> kind, the values returned) for the body of *fn*.
 
@@ -244,12 +265,13 @@ def _body_kinds(fn):
         if count != len(values.get(name, ())):
             values.setdefault(name, []).append(None)     # a for, a with, a, b = ...
     local = {name: 'other' for name in set(values) | set(params)}
+    replaced = {p for p in params if p in values and _replaced_first(fn.body, p)}
     for _ in range(len(local) + 1):
         known = {}
         for name in local:
             kinds = {(_static_kind(v, local) if v is not None else None)
                      for v in values.get(name, ())}
-            if name in params and name not in none_default:
+            if name in params and name not in none_default and name not in replaced:
                 kinds.add('list' if name in appended else given.get(name))
             kind = kinds.pop() if len(kinds) == 1 else None
             known[name] = kind if kind in ('list', 'dict', 'text') else 'other'
@@ -366,9 +388,18 @@ def _return_kinds(tree):
     answer that kind (_function_return_kind). One that returns what another
     returns is known once the other is."""
     functions = [n for n in getattr(tree, 'body', []) if isinstance(n, ast.FunctionDef)]
+    # A call of a function kept in a value answers what every function it
+    # can reach answers (function_values: one name per group). `d = _conv()`
+    # with _conv = conv, and str(d) showed the JSON of a dict.
+    groups = {}
+    for node in ast.walk(tree):
+        if function_values_feature.internal(node) == function_values_feature.CALL:
+            reach = getattr(node, function_values_feature.REACH, None)
+            if reach:
+                groups[node.func.id] = set(reach)
     found = {}
     _KIND_RETURNS[0] = found             # _static_kind reads it while this works
-    for _ in range(len(functions) + 1):
+    for _ in range(len(functions) + len(groups) + 1):
         grew = False
         for fn in functions:
             if fn.name not in found:
@@ -376,6 +407,11 @@ def _return_kinds(tree):
                 if kind is not None:
                     found[fn.name] = kind
                     grew = True
+        for group, reach in groups.items():
+            kinds = {found.get(name) for name in reach}
+            if group not in found and len(kinds) == 1 and None not in kinds:
+                found[group] = kinds.pop()
+                grew = True
         if not grew:
             break
     return found

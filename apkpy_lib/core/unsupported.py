@@ -184,6 +184,11 @@ def as_written(text):
     is a loop over _apkpy_c2 by the time it is translated, and a refusal
     showed "_apkpy_c2 * 2"."""
     from .features.comprehensions import SHOWN, _PREFIX
+    from .features.redefinitions import SHOWN as RENAMED
+    if RENAMED:
+        # def f() twice: the first one is f_apkpy_1 by now.
+        text = re.sub(r'\b\w+_apkpy_\d+\b',
+                      lambda m: RENAMED.get(m.group(0), m.group(0)), str(text))
     if not SHOWN or _PREFIX not in str(text):
         return text
     return re.sub(r'\b%s\d+\b' % _PREFIX, lambda m: SHOWN.get(m.group(0), m.group(0)), text)

@@ -185,9 +185,9 @@ class TheTopBar(unittest.TestCase):
     """The Previewer drew the bar on the screen's colour with the dark bar's
     white title; on the phone a light body did the same."""
 
-    def test_dark_without_a_theme_on_both(self):
-        self.assertEqual(_bar(), ("#18181B", "#FAFAFA"))
-        self.assertEqual(theme.app_bar_colors({}), ("#18181B", "#FAFAFA"))
+    def test_material_surface_without_a_theme_on_both(self):
+        self.assertEqual(_bar(), ("@color/apkpy_surface", "@color/apkpy_text"))
+        self.assertEqual(theme.app_bar_colors({}), ("#F7F2FA", "#1D1B20"))
 
     def test_a_light_body_or_bar_gets_dark_text(self):
         self.assertEqual(_bar("body {\n    background-color: #FFFFFF;\n}"), ("#FFFFFF", "#212121"))
@@ -234,7 +234,7 @@ class TheTopBar(unittest.TestCase):
         try:
             ui.global_styles.clear()
             self.assertEqual(ui.AppPreview._app_bar_palette(None, Shown(), "#FFFFFF"),
-                             ("#18181B", "#FAFAFA"))
+                             ("#F7F2FA", "#1D1B20"))
             ui.global_styles["body"] = {"background-color": "#FFFFFF"}
             self.assertEqual(ui.AppPreview._app_bar_palette(None, Shown(), "#FFFFFF"),
                              ("#FFFFFF", "#212121"))
@@ -265,22 +265,21 @@ class ThePreviewersPlainButton(unittest.TestCase):
 
         saved = dict(ui.global_styles)
         original = ui.AppPreview._draw_material_button
-        animate, proxy = ui._animate_widget, ui._app
+        proxy = ui._app
         try:
             ui.global_styles.clear()
             ui.AppPreview._draw_material_button = keep
             # It reads ui._app.root, and the proxy would build a real window.
-            ui._animate_widget = lambda *a, **kw: None
             ui._app = type('App', (), {'root': root})()
             app.root = root
             comp = ui.ComponentDef('button', text='Next', comp_id='go')
             ui.AppPreview._render_button(app, comp, root, False, None, '#FFFFFF')
             self.assertEqual((drawn['bg'], drawn['fg'], drawn['radius'], drawn['inset']),
-                             ('#6750A4', '#FFFFFF', 4, True))
+                             ('#6750A4', '#FFFFFF', 999, True))
             self.assertEqual(abs(drawn['font'][1]), 14)
         finally:
             ui.AppPreview._draw_material_button = original
-            ui._animate_widget, ui._app = animate, proxy
+            ui._app = proxy
             ui.global_styles.clear()
             ui.global_styles.update(saved)
             root.destroy()
@@ -302,12 +301,11 @@ class ThePreviewersPlainButton(unittest.TestCase):
 
         saved = dict(ui.global_styles)
         original = ui.AppPreview._draw_material_button
-        animate, proxy = ui._animate_widget, ui._app
+        proxy = ui._app
         try:
             ui.global_styles.clear()
             ui.global_styles.update(styles)
             ui.AppPreview._draw_material_button = keep
-            ui._animate_widget = lambda *a, **kw: None
             ui._app = type('App', (), {'root': root})()
             app.root = root
             comp = ui.ComponentDef('button', text='Top up', comp_id='go')
@@ -315,7 +313,7 @@ class ThePreviewersPlainButton(unittest.TestCase):
             return drawn
         finally:
             ui.AppPreview._draw_material_button = original
-            ui._animate_widget, ui._app = animate, proxy
+            ui._app = proxy
             ui.global_styles.clear()
             ui.global_styles.update(saved)
             root.destroy()

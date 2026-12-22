@@ -346,6 +346,24 @@ def _numeric_params(call_sites, arg_names):
     return numeric
 
 
+def _mixed_numeric_params(call_sites, arg_names):
+    """The parameters _numeric_params counts as floats that one call fills
+    with an int: hls(0, 1, 0) beside hls(0.5, 1.0, 1.0).
+
+    Python keeps each number as it came, and `return l, l, l` is (1, 1, 1)
+    for the first call. Read as a float, the tuple held (1.0, 1.0, 1.0) and
+    inc(3) showed 4.0. The value itself still says which (the text "1" or
+    "1.0"), so the body takes such a parameter as a number of the kind its
+    value says (_NUMBERISH_NAMES), and its sums are decided as the app runs.
+    """
+    call_sites = call_sites or []
+    usable = [c for c in call_sites if c is not None and len(c) == len(arg_names)]
+    if not usable or len(usable) != len(call_sites):
+        return set()
+    return {arg for index, arg in enumerate(arg_names)
+            if {call[index] for call in usable} == {True, False}}
+
+
 class _Unstar(ast.NodeTransformer):
     """[*a, b, *c] as list(a) + [b] + list(c); a tuple and a set the same,
     inside tuple() and set().
@@ -753,9 +771,11 @@ def _refuse_matmul(tree):
                              'dot(a, b).'])
 
 
-def _held_use(fn, name):
+def _held_use(fn, name, json_too=True):
     """Where *fn* puts its parameter *name* inside a list, a tuple, a set or a
-    dict (or into JSON), or None."""
+    dict (or into JSON, unless *json_too* is False), or None."""
+    methods = ('append', 'add', 'insert', 'setdefault') + (('dumps', 'dump') if json_too else ())
+
     def it(node):
         return isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
 
@@ -768,8 +788,7 @@ def _held_use(fn, name):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in ('append', 'add', 'insert',
-                                                              'setdefault', 'dumps', 'dump') \
+        if isinstance(func, ast.Attribute) and func.attr in methods \
                 and any(it(a) for a in node.args):
             return node
         if isinstance(func, ast.Name) and (
@@ -800,6 +819,7 @@ def _refuse_mixed_params(tree):
             owner_of[id(sub)] = fn
     local_numbers, local_kinds = {}, {}
     seen = {}
+    with_items = set()
     for call in ast.walk(tree):
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
                 and call.func.id in defs):
@@ -820,19 +840,44 @@ def _refuse_mixed_params(tree):
         for param, arg in filled:
             if isinstance(arg, ast.Starred):
                 break
+            static = _static_kind(arg, kinds)
             if _numeric_arg_kind(arg, scope) is not None:
                 kind = 'a number'
-            elif _static_kind(arg, kinds) == 'text':
+            elif static == 'text':
                 kind = 'text'
+            elif static in ('list', 'dict'):
+                kind = 'a ' + static
+                # An empty one written out travels as the app's own empty
+                # value, and is put back as what it is. One with items is
+                # the text of its JSON.
+                if not (isinstance(arg, ast.List) and not arg.elts
+                        or isinstance(arg, ast.Dict) and not arg.keys):
+                    with_items.add((fn.name, param))
             else:
                 continue
             seen.setdefault((fn.name, param), {}).setdefault(kind, arg)
     for (name, param), found in seen.items():
         if len(found) < 2:
             continue
-        use = _held_use(defs[name], param)
+        numbers_and_text = set(found) == {'a number', 'text'}
+        if not numbers_and_text and (name, param) not in with_items:
+            continue
+        # json.dumps() reads a list or a dict back from its text, so only a
+        # number beside text is lost there.
+        use = _held_use(defs[name], param, json_too=numbers_and_text)
         if use is None:
             continue
+        if not numbers_and_text:
+            (one, first), (other, second) = sorted(
+                found.items(), key=lambda pair: pair[1].lineno)[:2]
+            unsupported.raise_unsupported(
+                use, cause='%s() is given %s as %s (line %d) and %s (line %d), and puts %s '
+                           'here. A value goes into a function as text, so on the phone a '
+                           'list with items and the text of that list look the same, and '
+                           'here Python keeps them apart.'
+                           % (name, one, param, first.lineno, other, second.lineno, param),
+                suggestions=['Give it one kind on every call.',
+                             'Or write two functions, one for each kind.'])
         number, text = found['a number'], found['text']
         unsupported.raise_unsupported(
             use, cause='%s() is given a number as %s (line %d) and text (line %d), and '
@@ -845,7 +890,7 @@ def _refuse_mixed_params(tree):
                          'Or write two functions, one for each kind.'])
 
 
-def _local_numeric_names(fn, known, returns=None):
+def _local_numeric_names(fn, known, returns=None, param_kinds=None):
     """Names *fn* gives a value itself, and only ever a number.
 
     _numeric_body_names reads the whole source as one scope, so the n of
@@ -854,6 +899,13 @@ def _local_numeric_names(fn, known, returns=None):
     ['2', 1]. Here the function's own scope is read: a nested function, a
     lambda and a class have their own, and a name one of them declares
     nonlocal or global, or this function declares global, is left out.
+
+    *param_kinds* are the parameters every call fills with a number. They are
+    not returned (the calls already say what they are), but a name worked out
+    from them is one: in colorsys.hls_to_rgb, `m2 = l * (1.0 + s)` is a number
+    when l and s are, and _v(m1, m2, h) then hands numbers on. Without them,
+    _v's answers went into the tuple as text and showed ('0.175', ...). A
+    parameter the body gives anything but a number stops counting.
     """
     own, skip, inner = [], set(), set()
     stack = list(fn.body)
@@ -872,9 +924,12 @@ def _local_numeric_names(fn, known, returns=None):
     args = fn.args
     params = {a.arg for a in list(getattr(args, 'posonlyargs', [])) + args.args + args.kwonlyargs}
     params.update(a.arg for a in (args.vararg, args.kwarg) if a is not None)
-    found = {}
+    given = {p: k for p, k in (param_kinds or {}).items()
+             if p in params and p not in declared and p not in inner}
+    found, given_out = {}, set()
     for _ in range(3):
         scope = dict(known)
+        scope.update({p: k for p, k in given.items() if p not in given_out})
         scope.update(found)
         kinds, rejected, skip = {}, set(), set()
         for node in own:
@@ -886,6 +941,17 @@ def _local_numeric_names(fn, known, returns=None):
                         rejected.add(target.id)
                     else:
                         kinds[target.id] = kinds.get(target.id, False) or kind
+            elif isinstance(node, ast.For) and isinstance(node.target, ast.Name) \
+                    and isinstance(node.iter, ast.Call) \
+                    and isinstance(node.iter.func, ast.Name) and node.iter.func.id == 'range':
+                # for i in range(n): box.add(i) hands a whole number on. Read
+                # as text it went into the method's list as '0', '1', '2'.
+                skip.add(id(node.target))
+                kinds[node.target.id] = kinds.get(node.target.id, False)
+        if any(isinstance(node, ast.Name) and node.id == 'range'
+               and isinstance(node.ctx, ast.Store) for node in own):
+            rejected.update(node.target.id for node in own if isinstance(node, ast.For)
+                            and isinstance(node.target, ast.Name))
         for node in own:
             if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) \
                     and id(node) not in skip:
@@ -896,9 +962,10 @@ def _local_numeric_names(fn, known, returns=None):
                 rejected.add(node.name)
         fresh = {n: k for n, k in kinds.items()
                  if n not in rejected and n not in params and n not in declared and n not in inner}
-        if fresh == found:
+        out = {p for p in given if p in rejected}
+        if fresh == found and out == given_out:
             break
-        found = fresh
+        found, given_out = fresh, out
     return found
 
 

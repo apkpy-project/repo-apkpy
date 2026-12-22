@@ -62,7 +62,7 @@ def java_helper(styles, resolve):
         "        button.setGravity(android.view.Gravity.CENTER);",
         "        button.setTextColor(colour);",
         "        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, size);",
-        "        if (bold) button.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);",
+        "        if (bold) button.setTypeface(button.getTypeface(), android.graphics.Typeface.BOLD);",
         "        int p = Math.round(pad * dp);",
         "        button.setPadding(p, p, p, p);",
         "        button.setBackground(new android.graphics.drawable.RippleDrawable(",
@@ -95,7 +95,7 @@ def java_helper(styles, resolve):
         "        heading.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, %.1ff);" % title["size"],
     ]
     if title["bold"]:
-        lines.append("        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);")
+        lines.append("        heading.setTypeface(heading.getTypeface(), android.graphics.Typeface.BOLD);")
     lines += [
         "        card.addView(heading);",
         "        TextView body = new TextView(this);",

@@ -17,7 +17,9 @@ public final class ApkpyNotifications {
     private static final java.util.concurrent.ExecutorService IMAGES = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final Map<String, Long> REVISIONS = new HashMap<>();
     private static long nextRevision;
-    private static final Map<Activity, Dispatch> DISPATCH = new HashMap<>();
+    // Who runs a screen's callbacks: the screen's Activity, or one tab of the
+    // bottom bar, where the tabs share an Activity.
+    private static final Map<ContextWrapper, Dispatch> DISPATCH = new HashMap<>();
     private static Activity active;
     private static boolean attached;
     public interface Dispatch { void run(String name); }
@@ -249,10 +251,23 @@ public final class ApkpyNotifications {
                 .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).build());
         }
     }
-    public static void attach(Activity a,Dispatch callback) {
-        DISPATCH.put(a,callback);
+    private static Activity activityOf(ContextWrapper owner) {
+        Context c = owner;
+        while (!(c instanceof Activity) && c instanceof ContextWrapper) c = ((ContextWrapper) c).getBaseContext();
+        return (Activity) c;
+    }
+    /** The callbacks of the screen named `target`, on show in `a`. */
+    private static Dispatch screen(Activity a,String target) {
+        if (a.getClass().getName().equals(target)) return DISPATCH.get(a);
+        for (Map.Entry<ContextWrapper,Dispatch> row : DISPATCH.entrySet())
+            if (row.getKey().getClass().getName().equals(target) && activityOf(row.getKey())==a) return row.getValue();
+        return null;
+    }
+    public static void attach(ContextWrapper owner,Dispatch callback) {
+        DISPATCH.put(owner,callback);
         if (attached) return;
         attached=true;
+        Activity a = activityOf(owner);
         // Opened again after Android forgot its alarms -- the app stopped from
         // Settings, or by a phone that cleans up: what is waiting is set again.
         rearm(a.getApplicationContext());
@@ -263,10 +278,14 @@ public final class ApkpyNotifications {
             public void onActivityPaused(Activity a) { if(active==a) active=null; }
             public void onActivityStopped(Activity a) { }
             public void onActivitySaveInstanceState(Activity a,Bundle b) { }
-            public void onActivityDestroyed(Activity a) { DISPATCH.remove(a); if(active==a) active=null; }
+            public void onActivityDestroyed(Activity a) {
+                for (Iterator<ContextWrapper> it = DISPATCH.keySet().iterator(); it.hasNext();) if (activityOf(it.next())==a) it.remove();
+                if(active==a) active=null;
+            }
         });
     }
-    public static void open(Activity a,Intent intent) {
+    public static void open(ContextWrapper owner,Intent intent) {
+        Activity a = activityOf(owner);
         JSONObject event=consume(a,intent);
         if(event==null) return;
         if (event.optString("slot").equals("tap")) {
@@ -278,7 +297,10 @@ public final class ApkpyNotifications {
                 }
         }
         String callback=event.optString("callback");
-        if(!callback.isEmpty() && DISPATCH.containsKey(a)) DISPATCH.get(a).run(callback);
+        // A tab of the bottom bar asked by name; the window asked for whoever it shows.
+        Dispatch to = owner==a ? screen(a,event.optString("target")) : DISPATCH.get(owner);
+        if (to==null) to = DISPATCH.get(owner);
+        if(!callback.isEmpty() && to!=null) to.run(callback);
         summaries(a);
     }
     private static void drain(Activity a) {
@@ -286,9 +308,10 @@ public final class ApkpyNotifications {
             if(!entry.getKey().startsWith("dismiss:")) continue;
             try {
                 JSONObject event=new JSONObject(String.valueOf(entry.getValue()));
-                if(event.optString("target").equals(a.getClass().getName()) && DISPATCH.containsKey(a)) {
+                Dispatch to = screen(a,event.optString("target"));
+                if(to!=null) {
                     prefs(a).edit().remove(entry.getKey()).commit();
-                    DISPATCH.get(a).run(event.optString("callback"));
+                    to.run(event.optString("callback"));
                 }
             } catch (JSONException ignored) { }
         }

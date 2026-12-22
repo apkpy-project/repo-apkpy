@@ -43,7 +43,8 @@ def generate_gradle_files(base_path, package_name, project_name, needs_workmanag
                           google_services=False,
                           application_id=None,
                           version_code=1, version_name="1.0", signing=None,
-                          extra_dependencies="", extra_keep="", debug_key=False):
+                          extra_dependencies="", extra_keep="", debug_key=False,
+                          debuggable=True):
     """
     Generates fundamental Gradle configuration files for an Android project.
 
@@ -53,7 +54,8 @@ def generate_gradle_files(base_path, package_name, project_name, needs_workmanag
     also come from the config. `signing` (a dict from native_build.ensure_keystore)
     turns the release build into a SIGNED one — required for the Play Store.
     `debug_key` (apkpy run --release) signs the release build with the debug
-    key instead, so it installs on a phone.
+    key instead, so it installs on a phone. `debuggable=False` (apkpy run)
+    makes the debug build one the phone runs at full speed.
     """
     application_id = application_id or package_name
 
@@ -117,6 +119,21 @@ def generate_gradle_files(base_path, package_name, project_name, needs_workmanag
         }
     }
 """
+    if not debuggable and not signing:
+        # apkpy run: Android runs a debuggable app's code in a slower mode
+        # (made for a debugger to stop it anywhere). The same app opened in
+        # about half the time once this was off (Afterglow on an emulator,
+        # 16-12-2026: 7.1 s against 3.5 s). The debug build stays quick to
+        # compile and is still signed with the debug key.
+        debug_type = """        debug {
+            debuggable false
+        }
+"""
+        if buildtypes_block:
+            buildtypes_block = buildtypes_block.replace(
+                "    buildTypes {\n", "    buildTypes {\n" + debug_type, 1)
+        else:
+            buildtypes_block = "\n    buildTypes {\n" + debug_type + "    }\n"
 
     # Firebase Installations uses AndroidX DataStore. Its current Android
     # artifact includes a small native helper, so generated projects package
@@ -254,7 +271,7 @@ android {{
 
 dependencies {{
     implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'com.google.android.material:material:1.11.0'
+    implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'{optional_dependencies}{extra_dependencies_block}
 }}
 """
@@ -1117,7 +1134,7 @@ def _keep_line_map(text, config):
 
 
 def _generate_android_project(python_code, build_dir, app_name, config=None, signing=None,
-                              debug_key=False):
+                              debug_key=False, debuggable=True):
     """Transpile writehere.py and assemble a full, buildable Gradle project in build_dir.
 
     Shared by `apkpy build` (which then zips it) and `apkpy run` (which then
@@ -1325,6 +1342,7 @@ def _generate_android_project(python_code, build_dir, app_name, config=None, sig
         version_name=config.get("version_name", "1.0"),
         signing=signing,
         debug_key=debug_key,
+        debuggable=debuggable,
     )
     return multi_files
 
@@ -1514,7 +1532,10 @@ def _write_agent_files(directory, force=False, explain=False):
 @click.option('--usb', is_flag=True, help="Also install on a USB-connected device via adb.")
 @click.option('--release', is_flag=True,
               help="Build a release APK instead of debug, signed with the debug key so it installs.")
-def run(name, qr, usb, release):
+@click.option('--debuggable', is_flag=True,
+              help="Keep the APK debuggable: slower on the phone, but a debugger, WebView "
+                   "inspection and a proxy with pinned certificates work.")
+def run(name, qr, usb, release, debuggable):
     """Compile writehere.py straight into an installable .apk — no Android Studio."""
     python_code = _read_writehere()
     if python_code is None:
@@ -1536,7 +1557,7 @@ def run(name, qr, usb, release):
     build_dir = os.path.join(nb.apkpy_home(), "build", app_name)
     os.makedirs(os.path.dirname(build_dir), exist_ok=True)
     _generate_android_project(python_code, build_dir, app_name, config=config,
-                              debug_key=release)
+                              debug_key=release, debuggable=debuggable)
     nb.write_local_properties(build_dir, tc['sdk'])
 
     # 3) Compile.
@@ -1661,6 +1682,25 @@ def release(aab, name):
         click.echo("   https://play.google.com/console")
     else:
         click.echo("\n   This signed .apk installs directly on any phone (no 'unsigned' warning).")
+
+
+@main.command()
+@click.argument('module')
+@click.option('--to', 'folder', default='.', show_default=True,
+              help="The folder to write <module>_apkpy.py into: the one with writehere.py.")
+@click.option('--unchecked', is_flag=True,
+              help="Also keep what translates but could not be compared with CPython.")
+@click.option('--budget', default=60, show_default=True,
+              help="Seconds to spend running the module's own tests for example calls.")
+def translate(module, folder, unchecked, budget):
+    """Translate the parts of a Python module that ApkPy can, for your app to import."""
+    from .lib_translate import Refused, translate_module
+    try:
+        translate_module(module, folder=folder, unchecked=unchecked, budget=budget,
+                         log=click.echo)
+    except Refused as exc:
+        click.echo(str(exc))
+        sys.exit(1)
 
 
 @main.command()

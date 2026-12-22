@@ -1,0 +1,5 @@
+[app]
+name = "Lantern Cave"
+application_id = "com.example.cave"
+version_name = "0.1.0"
+version_code = 1

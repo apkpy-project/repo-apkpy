@@ -25,13 +25,13 @@ from .. import unsupported
 from .. import i18n as i18n_feature
 
 from .state import (
-    _BODY_KEYS, _GLOBALS, _I18N, _MUTATED_LISTS, _NUMBERISH_NAMES, _NUMERIC_CONSTS,
+    _BODY_KEYS, _FN_TARGETS, _GLOBALS, _I18N, _MUTATED_LISTS, _NUMBERISH_NAMES, _NUMERIC_CONSTS,
     _NUMERIC_CONST_TEXT, _RETURNS_VALUE,
 )
 from .style import _java_int_literal
 from .kinds import _int_literal, _json_call, _kind_from, _static_kind
 from .expressions import (
-    _shown_raw_java,
+    _emit_function_dispatch, _shown_raw_java,
     _HTTPS_CONNECT_TIMEOUT_MS, _add_java, _affix_java, _arith_any_java, _callback_call_args,
     _check_translation_key, _cmds_definitely_return, _cond_shape_supported, _cond_to_java,
     _counter_call_java, _datetime_call_to_java, _delitem_java, _dict_method_java,
@@ -44,7 +44,7 @@ from .expressions import (
     _numeric_call_java, _parenthesized, _percent_java, _repeat_java, _round_java, _set_call_java,
     _setitem_java, _slice_java, _sorted_java, _split_java, _sql_params_java, _storage_default_java,
     _storage_key_java, _str_format_java, _ternary_to_java, _text_method_java, _text_value_java,
-    _track_json_struct, _truthy_java, _typed_operand, _unpack_java,
+    _argument_java, _is_translation_call, _track_json_struct, _truthy_java, _typed_operand, _unpack_java,
 )
 from .statements import (
     _assign_rhs_java, _emit_for_loop, _emit_list_append, _emit_print, _emit_raise, _emit_try_block,
@@ -55,6 +55,21 @@ from .numeric import (
 )
 from .prescan import _global_read, _global_sync_java, _singleton_fields
 from .runtime_java import _emit_crypto_helpers, _emit_json_build_helpers
+
+
+def _expression_nodes(cmd):
+    """The Python expressions a command keeps: its value, its arguments, its keywords."""
+    for value in cmd.values():
+        if isinstance(value, ast.AST):
+            yield value
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                if isinstance(item, ast.AST):
+                    yield item
+        elif isinstance(value, dict):
+            for item in value.values():
+                if isinstance(item, ast.AST):
+                    yield item
 
 
 def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", string_constants=None, functions_map=None, job=None, job_vars=None, boolean_first_arg_callbacks=None):
@@ -257,7 +272,7 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
             return '"%s"' % node.args[0].value
         if function_values_feature.internal(node) == function_values_feature.CALL:
             return "_apkpyCall(%s)" % ", ".join(
-                "String.valueOf(%s)" % _val_to_java(a) for a in node.args)
+                _argument_java(a, _val_to_java) for a in node.args)
         if _dict_copy_call(node, _val_to_java):
             # dict(d): a copy, as d.copy() is.
             return _val_to_java(ast.copy_location(ast.Call(
@@ -320,14 +335,14 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
             # que aqui estava punha cada `{...}` entre aspas, como texto.
             # Um tuplo e' o mesmo aqui: `return total, count` devolvia vazio,
             # e stats()[0] lia de nada.
-            return _json_node_to_java(
-                node, _val_to_java, _json_struct_vars) + ".toString()"
+            return "ApkpyValues.json(%s)" % _json_node_to_java(
+                node, _val_to_java, _json_struct_vars)
         elif isinstance(node, ast.Dict):
             # Dicionário Python → objeto JSON. Sem este ramo caía no `""` do
             # fim: o corpo de um https.post desaparecia em silêncio, e um
             # `body = {...}` nem sequer chegava a ser declarado em Java.
-            return _json_node_to_java(
-                node, _val_to_java, _json_struct_vars) + ".toString()"
+            return "ApkpyValues.json(%s)" % _json_node_to_java(
+                node, _val_to_java, _json_struct_vars)
         elif isinstance(node, ast.Subscript):
             slice_node = node.slice
             # texto[0:2] — uma fatia saía daqui como `(x)[Integer.parseInt("")]`,
@@ -717,9 +732,7 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
 
         # t("chave") dentro de uma funcao: em runtime e o getString que
         # escolhe a lingua, exactamente como o layout faz com @string/.
-        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id == 't' and len(node.args) == 1
-                and isinstance(node.args[0], ast.Constant)):
+        elif _is_translation_call(node):
             _key = node.args[0].value
             _check_translation_key(_key, node)
             return "getString(R.string.%s)" % i18n_feature.resource_name(_key)
@@ -813,7 +826,7 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
                 and native_feature.function_for(node.func.id) is not None:
             native_feature.refuse_in_job_call(node)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions_map:
-            _fargs = ", ".join(f"String.valueOf({_val_to_java(a)})" for a in node.args)
+            _fargs = ", ".join(_argument_java(a, _val_to_java) for a in node.args)
             return f"pythonCallback_{node.func.id}({_fargs})"
         # A mesma guarda da cópia da Activity (ver _val_to_java lá em cima).
         unsupported.check_value(node)
@@ -846,18 +859,26 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
         finally:
             _in_do_work[0] = saved
 
-    def _gen_cmds(cmds_list, indent, declared=None, params=(), list_params=(), param_kinds=None):
+    def _gen_cmds(cmds_list, indent, declared=None, params=(), list_params=(), param_kinds=None,
+                  numeric_args=None, mixed_args=()):
         # *declared* — ver o _gen_cmds das Activities: evita redeclarar uma
         # variável Java quando o Python a reatribui (ex.: dentro de um for).
         # *params*: os parametros do metodo, que o Java ja declarou.
+        # *numeric_args*: the parameters every call fills with a number, as the
+        # Activity has them. Without them `return x * 2` in a function the job
+        # calls was refused, though the same function built on the screen.
         if declared is None:
             declared = set(params)
             _numeric_vars.clear()  # novo corpo top-level → esquece numéricos anteriores
-            _NUMBERISH_NAMES[0] = set()
+            # A parameter an int at one call and a float at another is a
+            # number whose kind the value says, as on a screen.
+            _NUMBERISH_NAMES[0] = set(mixed_args)
             _struct_kinds.clear()
             _struct_kinds.update(param_kinds or {})
             _struct_kinds.update({p: 'list' for p in list_params})
             _numeric_vars.update(_NUMERIC_CONSTS[0])
+            _numeric_vars.update({a: k for a, k in (numeric_args or {}).items()
+                                  if a not in set(mixed_args)})
         for c in cmds_list:
             _line_mark(lines, c, indent)
             ctype = c['type'] if isinstance(c, dict) else None
@@ -991,11 +1012,11 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
                 lines.append(f"{indent}{_decl}{c['var']} = {_assign_rhs_java(c['val_node'], _val_to_java)};")
                 _track_json_struct(c['var'], c['val_node'], _json_struct_vars, _struct_kinds, _val_to_java.kind_of)
                 _ne_t = _numeric_java_expr(c['val_node'])
+                _note_numberish(c['var'], c['val_node'], _numeric_java_expr, _ne_t)
                 if _ne_t is not None:
                     _numeric_vars[c['var']] = _ne_t[1]
                 else:
                     _numeric_vars.pop(c['var'], None)
-                _note_numberish(c['var'], c['val_node'], _numeric_java_expr, _ne_t)
             elif ctype == 'crypto_verify_assign':
                 _decl = "" if c['var'] in declared else "boolean "
                 declared.add(c['var'])
@@ -1280,6 +1301,10 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
     lines.append("            } else {")
     lines.append("                current = new org.json.JSONObject(jsonStr);")
     lines.append("            }")
+    lines.append("            if (current instanceof org.json.JSONObject && ((org.json.JSONObject) current).has(path)) {")
+    lines.append("                Object exact = ((org.json.JSONObject) current).opt(path);")
+    lines.append("                return exact != null ? _apkpyFromJson(exact) : \"\";")
+    lines.append("            }")
     lines.append("            for (String part : parts) {")
     lines.append("                if (current instanceof org.json.JSONArray) {")
     lines.append("                    org.json.JSONArray arr = (org.json.JSONArray) current;")
@@ -1372,12 +1397,15 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
                 if native_feature.function_for(c['name']) is not None:
                     native_feature.refuse_in_job(c)
                 found.add(c['name'])
-            # Funções chamadas INLINE numa expressão (ex.: y = f(x), return f(x))
-            for _vn in (c.get('val_node'), c.get('value_node'), c.get('msg_node')):
-                if _vn is not None:
-                    for _n in ast.walk(_vn):
-                        if isinstance(_n, ast.Call) and isinstance(_n.func, ast.Name) and _n.func.id in functions_map:
-                            found.add(_n.func.id)
+            # Funções chamadas INLINE numa expressão (ex.: y = f(x), return f(x)),
+            # e as que passam como valor (apply(double, 3)): o _apkpyCall do
+            # Worker chama pythonCallback_double, que tem de existir aqui.
+            for _vn in _expression_nodes(c):
+                for _n in ast.walk(_vn):
+                    if isinstance(_n, ast.Call) and isinstance(_n.func, ast.Name) and _n.func.id in functions_map:
+                        found.add(_n.func.id)
+                    elif function_values_feature.internal(_n) == function_values_feature.FN                             and _n.args[0].value in functions_map:
+                        found.add(_n.args[0].value)
             for body_key in _BODY_KEYS:
                 if c.get(body_key):
                     _collect_callback_names(c[body_key], found)
@@ -1405,7 +1433,11 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
         _RETURNS_VALUE[0] = bool(f_info.get('returns_value'))
         _gen_cmds(f_info['cmds'], "        ", params=tuple(f_info['args']),
                   list_params=tuple(f_info.get('list_params') or ()),
-                  param_kinds=dict(f_info.get('param_kinds') or {}))
+                  param_kinds=dict(f_info.get('param_kinds') or {}),
+                  numeric_args={arg: kind
+                                for arg, kind in (f_info.get('numeric_args') or {}).items()
+                                if arg not in _bool_arg_names_cb},
+                  mixed_args=set(f_info.get('mixed_numeric_args') or ()) - set(_bool_arg_names_cb))
         _RETURNS_VALUE[0] = False
         _in_do_work[0] = True
         if f_info.get('returns_value') and not _cmds_definitely_return(f_info['cmds']):
@@ -1423,6 +1455,14 @@ def _generate_worker_java(worker_class_name, cmds, package="com.apkpy.app", stri
     for cb in pending_callbacks:
         _emit_callback(cb)
     _cur_bool_args[0] = set()  # reset — button-handler code não tem boolean args de callback
+
+    # A function kept in a value and called inside the job (key(x), f(v)):
+    # the Worker is a class of its own, so it needs its own dispatch, over the
+    # functions written here. Before, javac stopped on cannot-find-symbol.
+    if any("_apkpyCall(" in _l for _l in lines):
+        _emit_function_dispatch(
+            lines, functions_map,
+            sorted(n for n in emitted_callbacks if n in _FN_TARGETS[0]), _bool_callbacks)
 
     # Depois dos callbacks: um download pedido dentro de um on_result tambem
     # conta, e so se sabe depois de os escrever.

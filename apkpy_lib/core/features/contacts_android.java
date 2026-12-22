@@ -29,9 +29,17 @@ public final class ApkpyContacts implements DefaultLifecycleObserver {
     private Bundle pending;
     private boolean resumed, closed;
 
-    public ApkpyContacts(ComponentActivity owner, Result dispatch) {
-        this.owner = owner; this.dispatch = dispatch;
-        picker = owner.registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+    private static ComponentActivity activityOf(Object screen) {
+        Object c = screen;
+        while (!(c instanceof ComponentActivity) && c instanceof android.content.ContextWrapper)
+            c = ((android.content.ContextWrapper) c).getBaseContext();
+        return (ComponentActivity) c;
+    }
+
+    /** `screen` is the screen: an Activity, or a tab of the bottom bar in one. */
+    public <S extends LifecycleOwner & androidx.activity.result.ActivityResultCaller> ApkpyContacts(S screen, Result dispatch) {
+        this.owner = activityOf(screen); this.dispatch = dispatch;
+        picker = screen.registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
             if (pending == null || !"external".equals(pending.getString("phase"))) return;
             String verb = pending.getString("verb", "");
             Uri uri = r.getData() == null ? null : r.getData().getData();
@@ -52,13 +60,13 @@ public final class ApkpyContacts implements DefaultLifecycleObserver {
                 } catch (Exception e) { failure(e); }
             }
         });
-        permission = owner.registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+        permission = screen.registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             if (pending == null || !"permission".equals(pending.getString("phase"))) return;
             if (granted) { pending.putString("phase", "read"); executeRead(); }
             else finish(false, owner.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
                     ? "permission_denied" : "permission_blocked");
         });
-        owner.getLifecycle().addObserver(this);
+        screen.getLifecycle().addObserver(this);
     }
 
     public void call(String verb, Bundle options, String callback) {

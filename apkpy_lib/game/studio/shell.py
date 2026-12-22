@@ -659,7 +659,7 @@ class Shell:
         self.root.destroy()
 
     def close_screens(self):
-        for key in ("play", "publish", "sounds"):
+        for key in ("play", "publish", "sounds", "scenes"):
             screen = self.screens.get(key)
             if screen is not None:
                 screen.stop()

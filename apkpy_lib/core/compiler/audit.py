@@ -3,6 +3,7 @@ from ... import choice_rules as _choice_rules
 from ...theme import component_style
 from ..features import accessibility as accessibility_feature
 from ..css_colors import over as _css_over
+from ...fonts import css_weight as _css_weight
 
 from .style import (
     _content_ink, _get_style_bg, _get_style_fg, _ink_parent_backgrounds, _parse_font_size,
@@ -156,7 +157,9 @@ def _audit_accessibility(screen_components, styles):
                     foreground = (_get_style_fg(style) or theme.get('on_primary')
                                   or '#FFFFFF')
                 size = _parse_font_size(style) or 16
-                bold = 'bold' in str(style.get('font-weight', '')).lower()
+                # 700 and up is bold, as the text is drawn: 'font-weight: 700'
+                # was held to body text's 4.5:1 while 'bold' got large text's 3:1.
+                bold = _css_weight(style.get('font-weight')) >= 700
                 # A text colour with alpha is what it shows over its background.
                 if background:
                     background = _css_over(_resolve_color(background),

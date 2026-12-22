@@ -212,7 +212,6 @@ class ScreenFacts:
                         for body in (functions_map or {}).values()))
         )
 
-        self._screen_transitions_used = set()
         self.has_toast = False
         for comp in all_comps_flat:
             if comp['comp_type'] == 'button':

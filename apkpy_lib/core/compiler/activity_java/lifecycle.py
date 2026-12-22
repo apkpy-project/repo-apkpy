@@ -171,6 +171,13 @@ class Lifecycle:
                     lines.append(f"            if (_p != null) findViewById(R.id.{_pjv}).setVisibility("
                                  "\"1\".equals(_p) ? android.view.View.VISIBLE : android.view.View.GONE);")
                     lines.append("        }")
+                if pending_views_feature.ENABLED in _kinds:
+                    lines.append("        {")
+                    lines.append("            String _p = " + pending_views_feature.take_expr(
+                        screen_id, _pname, pending_views_feature.ENABLED) + ";")
+                    lines.append("            if (_p != null) _apkpyEnable(R.id.%s, \"1\".equals(_p));"
+                                 % (self._visible_view_of(_pname) or _pjv))
+                    lines.append("        }")
             lines.append("    }")
 
         _pause_callback = lifecycle_info.get('on_pause')
@@ -268,7 +275,7 @@ class Lifecycle:
                 lines.append(
                     f"        if ({_observer['var']} != null) {_observer['var']}.resume();"
                 )
-            if self.bottom_nav_info:
+            if self.bottom_nav_info and not self.tab_mode:
                 lines.append("        BottomNavigationView _bnav = findViewById(R.id.bottom_nav);")
                 lines.append("        _navReady = false;")
                 lines.append(f"        _bnav.setSelectedItemId(R.id.nav_{screen_id});")

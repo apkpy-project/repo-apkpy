@@ -136,7 +136,8 @@ class NothingMovesForAnAppThatNeverAsks(unittest.TestCase):
     def test_the_new_colours_reach_no_layout_on_their_own(self):
         files = _files()
         for path, body in files.items():
-            if 'apkpy_theme.xml' in path:
+            # The theme itself names every role: a widget reads them there.
+            if 'apkpy_theme.xml' in path or path.endswith('/themes.xml'):
                 continue
             for token in ('surface_low', 'surface_high', 'border_subtle'):
                 self.assertNotIn(token, str(body), '%s leaked into %s'
@@ -389,7 +390,7 @@ class TheTablesCannotDriftApart(unittest.TestCase):
             if token == 'nav_indicator':   # mixed, not declared
                 continue
             for mode in ('light', 'dark'):
-                self.assertIn(token, _theme._PALETTES[mode],
+                self.assertIn(token, _theme.Theme(mode=mode).tokens,
                               '%s missing from the %s palette' % (token, mode))
 
     def test_the_colour_properties_are_part_of_the_vocabulary(self):

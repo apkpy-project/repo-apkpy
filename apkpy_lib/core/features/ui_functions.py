@@ -48,7 +48,7 @@ UI_FACTORIES = frozenset({
     "grid", "spinner", "skeleton", "empty_state", "error_state",
     "upload_button", "app_bar", "sliver_app_bar", "bottom_nav", "drawer",
     "mini_player", "responsive", "tooltip", "modal", "bottom_sheet", "menu",
-    "popup_menu", "context_menu", "pager", "tab", "chart",
+    "popup_menu", "context_menu", "pager", "tab", "expander", "chart",
 })
 
 MAX_DEPTH = 20

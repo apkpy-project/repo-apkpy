@@ -213,11 +213,10 @@ class ThePreviewer(unittest.TestCase):
         root = _root()
         app = ui.AppPreview.__new__(ui.AppPreview)
         saved = dict(ui.global_styles)
-        animate, proxy = ui._animate_widget, ui._app
+        proxy = ui._app
         try:
             ui.global_styles.clear()
             ui.global_styles.update(styles)
-            ui._animate_widget = lambda *a, **kw: None
             ui._app = type("App", (), {"root": root})()
             app.root = root
             # Mapped, so <Configure> reaches the panel, but invisible and off
@@ -237,7 +236,7 @@ class ThePreviewer(unittest.TestCase):
                 root.update()
             return comp.widget, root
         finally:
-            ui._animate_widget, ui._app = animate, proxy
+            ui._app = proxy
             ui.global_styles.clear()
             ui.global_styles.update(saved)
 
@@ -269,14 +268,13 @@ class ThePreviewer(unittest.TestCase):
         from apkpy_lib import ui
         root = _root()
         saved = dict(ui.global_styles)
-        animate, proxy = ui._animate_widget, ui._app
+        proxy = ui._app
         try:
             ui.global_styles.clear()
             ui.global_styles.update({
                 "track": {"align-items": "flex-start", "padding": "0px"},
                 "fill": {"width": "60px", "height": "7px", "background-color": "#7C5CFF"},
             })
-            ui._animate_widget = lambda *a, **kw: None
             ui._app = type("App", (), {"root": root})()
             app = ui.AppPreview.__new__(ui.AppPreview)
             app.root = root
@@ -296,7 +294,7 @@ class ThePreviewer(unittest.TestCase):
                        if w.winfo_manager() == "pack" and int(float(w.cget("width") or 0)) == 60]
             self.assertIn("w", anchors)
         finally:
-            ui._animate_widget, ui._app = animate, proxy
+            ui._app = proxy
             ui.global_styles.clear()
             ui.global_styles.update(saved)
             root.destroy()

@@ -40,6 +40,7 @@ public final class Replay {
                              String traced) {
         Map<Long, List<String[]>> keys = parse(script);
         String[] watch = traced == null || traced.isEmpty() ? new String[0] : traced.split(",");
+        Game.seedForZero = 1;                       // a game with seed 0 replays the same way each time
         Game game = Game.load(new HeadlessPlatform(assets));
         game.start(scene, argsJson);
         game.viewport.update((int) game.config.width, (int) game.config.height);
@@ -102,6 +103,10 @@ public final class Replay {
                 add(keys, step + n + 1, new String[]{"@" + x2 + ":" + y2, "up"});
                 continue;
             }
+            if (p.length == 4 && p[1].equals("tilt")) {         // STEP:tilt:X:Y (the phone's tilt from then on)
+                add(keys, Long.parseLong(p[0]), new String[]{"tilt", p[2] + ":" + p[3]});
+                continue;
+            }
             if (p.length != 3) continue;
             add(keys, Long.parseLong(p[0]), new String[]{p[1], p[2]});
         }
@@ -115,6 +120,9 @@ public final class Replay {
             for (String[] e : now) {
                 if (e[0].equals("back")) {
                 game.back();
+            } else if (e[0].equals("tilt")) {
+                    String[] xy = e[1].split(":");
+                    game.input.tilt(Double.parseDouble(xy[0]), Double.parseDouble(xy[1]));
             } else if (e[0].startsWith("@")) {             // a tap: the surface is the virtual screen here
                     String[] xy = e[0].substring(1).split(":");
                     double x = Double.parseDouble(xy[0]), y = Double.parseDouble(xy[1]);

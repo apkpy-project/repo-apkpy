@@ -33,7 +33,7 @@ public final class Input {
     }
 
     private static final class Event {
-        final int type;      // 0 down, 1 move, 2 up, 3 key down, 4 key up
+        final int type;      // 0 down, 1 move, 2 up, 3 key down, 4 key up, 5 tilt (x, y)
         final int id;
         final double x, y;
         final String key;
@@ -83,6 +83,14 @@ public final class Input {
         events.add(new Event(4, 0, 0, 0, key, false));
     }
 
+    /**
+     * How the phone is tilted from where it was held when the game began: -1..1 to the right (x) and
+     * towards the bottom of the screen (y). Android's accelerometer; the PC has none (its arrows stand in).
+     */
+    public void tilt(double x, double y) {
+        events.add(new Event(5, 0, x, y, null, false));
+    }
+
     // ── for the game ─────────────────────────────────────────────────────
 
     /** Pointers currently down or released this step. */
@@ -128,8 +136,21 @@ public final class Input {
         return keysPressed.contains(key);
     }
 
-    /** -1, 0 or 1 from the arrow keys (and A/D). */
+    private double analogNextX, analogNextY, analogX, analogY;
+    private double tiltX, tiltY;
+
+    /**
+     * An on-screen stick (Joystick) during this step, -1..1 on each axis. Like holdVirtual it counts from
+     * the next step; while it is held, axisX/axisY answer it, with every speed in between.
+     */
+    public void holdAxis(double x, double y) {
+        analogNextX += x;
+        analogNextY += y;
+    }
+
+    /** -1, 0 or 1 from the arrow keys (and A/D); a Joystick being held: anything between. */
     public double axisX() {
+        if (analogX != 0 || analogY != 0) return analogX;
         double v = 0;
         if (isKeyDown("left") || isKeyDown("a")) v -= 1;
         if (isKeyDown("right") || isKeyDown("d")) v += 1;
@@ -137,10 +158,21 @@ public final class Input {
     }
 
     public double axisY() {
+        if (analogX != 0 || analogY != 0) return analogY;
         double v = 0;
         if (isKeyDown("up") || isKeyDown("w")) v -= 1;
         if (isKeyDown("down") || isKeyDown("s")) v += 1;
         return v;
+    }
+
+    /** The tilt to the right, -1..1, plus the arrow keys (so a PC plays a tilt game with them). */
+    public double tiltX() {
+        return Math.max(-1, Math.min(1, tiltX + axisX()));
+    }
+
+    /** The tilt towards the bottom of the screen, -1..1, plus the arrow keys. */
+    public double tiltY() {
+        return Math.max(-1, Math.min(1, tiltY + axisY()));
     }
 
     /** A journal's event, played again (Game.restore): pointers in virtual units. */
@@ -162,8 +194,18 @@ public final class Input {
             virtual.addAll(virtualNext);
             virtualNext.clear();
         }
+        double length = Math.sqrt(analogNextX * analogNextX + analogNextY * analogNextY);
+        analogX = length > 1 ? analogNextX / length : analogNextX;   // two sticks pushing together: still 1 at most
+        analogY = length > 1 ? analogNextY / length : analogNextY;
+        analogNextX = analogNextY = 0;
         Event e;
         while ((e = events.poll()) != null) {
+            if (e.type == 5) {
+                if (journal != null) journal.tilt(step, e.x, e.y);
+                tiltX = Math.max(-1, Math.min(1, e.x));
+                tiltY = Math.max(-1, Math.min(1, e.y));
+                continue;
+            }
             if (e.type >= 3) {
                 if (journal != null) journal.key(step, e.type == 3, e.key);
                 if (e.type == 3 && keys.add(e.key)) keysPressed.add(e.key);

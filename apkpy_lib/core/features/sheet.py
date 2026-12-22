@@ -224,13 +224,14 @@ def find_override(sheets):
     return lines
 
 
-def open_method(method, name, overlay, dialog_watch):
+def open_method(method, name, overlay, dialog_watch, still=False):
     """A new dialog each time, around the same views.
 
     A BottomSheetDialog that was dragged away keeps its behaviour in the
     hidden state, and shown again it can settle off screen. The views are
     what has to last -- what was typed, what was selected -- so they are
-    moved into a fresh dialog on every open.
+    moved into a fresh dialog on every open. ``still`` is Theme(motion="none"):
+    the dialog's window has no slide in or out.
     """
     view, dialog = _view(name), _dialog(name)
     on_close = overlay.get('on_close')
@@ -269,6 +270,7 @@ def open_method(method, name, overlay, dialog_watch):
         "        if (dialog.getWindow() != null) {",
         "            dialog.getWindow().setSoftInputMode("
         "android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);",
+    ] + (["            dialog.getWindow().setWindowAnimations(0);"] if still else []) + [
         "        }",
     ]
     if overlay.get('title'):

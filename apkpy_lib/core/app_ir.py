@@ -332,6 +332,18 @@ def compile_to_ir(
         viewport=viewport,
         config=config,
     )
+    # Theme(icons=) is this app's while it is read; a Previewer in the same
+    # process keeps its own. The Java/XML backend sets it again from the
+    # analysis when it generates.
+    from .. import icons as _icon_catalogue
+    _previous_icons = _icon_catalogue.theme_set()
+    try:
+        return _compile_to_ir(source, context)
+    finally:
+        _icon_catalogue.use_set(_previous_icons)
+
+
+def _compile_to_ir(source, context):
     try:
         # Lazy import avoids a compiler/app_ir cycle during module import.
         from .compiler import _prepare_android_analysis

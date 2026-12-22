@@ -37,6 +37,51 @@ You write the whole app in Python with a CSS-style design system, see it on your
 
 ---
 
+## ApkPy 1.16.0 — animations, Material 3 and your own modules
+
+Components move, a card or a picture flies from one screen to the next, and one
+colour gives the whole Material 3 palette, light and dark:
+
+```python
+from apkpy_lib import *
+
+theme = Theme(seed="#3B6CF6", transition="shared_x")
+
+home = Screen(id="home")
+details = Screen(id="details")
+
+
+def open_details():
+    on_click_navigate(details)
+
+
+def bounce():
+    big.animate(scale=1.1, curve="spring", reverse=True)
+    steps.count_to(12480, duration=900)
+
+
+small = card(id="small", hero="day", screen=home, on_click=open_details)
+label("Today", variant="title_large", parent=small)
+
+big = card(id="big", hero="day", screen=details, on_click=bounce)
+label("Today", variant="headline_medium", parent=big)
+steps = label("0", id="steps", variant="display_small", parent=big)
+
+run(start_screen=home, theme=theme)
+```
+
+`apkpy translate colorsys` writes the functions of a Python module that give the
+same answers as CPython into `colorsys_apkpy.py`, for the app to import, and says
+why each of the others stayed out.
+
+There is liquid glass too, any family of Google Fonts by its name, Material
+Symbols, and a games Studio that places things with the mouse. An app installed
+with `apkpy run` starts faster: Afterglow, the music app of the showcase, went from
+about 787 ms to 319 ms on the same phone.
+
+Upgrade with `python -m pip install --upgrade apkpy==1.16.0`. See the
+[1.16.0 notes](https://repo-apkpy.pages.dev/version-1.16.0/).
+
 ## ApkPy 1.15.1 — numbers as conditions, a progress bar and an adaptive icon
 
 A number is a condition and a dict keeps whole-number keys as numbers, as in

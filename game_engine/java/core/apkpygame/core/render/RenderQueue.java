@@ -86,6 +86,11 @@ public final class RenderQueue {
         return size;
     }
 
+    /** The i-th command added since the last flush (the Studio's scene editor measures them). */
+    public DrawCommand get(int i) {
+        return pool[i];
+    }
+
     public void clear() {
         size = 0;
     }

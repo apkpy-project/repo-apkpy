@@ -432,11 +432,12 @@ assert "say Hello." in open("story/village.story", encoding="utf-8").read()
 # the 3D window opens small, and its picture follows its size
 view = map_editor.PreviewWindow(root)
 root.update()
-assert view.winfo_width() <= 660 and view.winfo_height() <= 420, (view.winfo_width(), view.winfo_height())
+# 640x400 by px(), which follows the screen's dpi: 666x416 on the CI's Linux
+assert view.winfo_width() <= map_editor.px(root, 660) and view.winfo_height() <= map_editor.px(root, 420), (view.winfo_width(), view.winfo_height())
 view.shot = Image.new("RGB", (960, 540), "red")
 view.draw_shot()
 small = view.photo.width()
-assert small <= 640
+assert small <= map_editor.px(root, 640)
 view.geometry("900x560")
 root.update()
 view.draw_shot()

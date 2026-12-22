@@ -35,6 +35,47 @@ def normalise(tree):
     return ast.fix_missing_locations(tree)
 
 
-def parse(source, filename="<unknown>"):
-    """``ast.parse``, in the 3.9 shape on every version."""
-    return normalise(ast.parse(source, filename=filename))
+def parse(source, filename="<unknown>", mode="exec"):
+    """``ast.parse``, in the 3.9 shape on every version.
+
+    A piece of Python the translator writes itself and parses (int_keys.py
+    builds ``v = d[k]`` this way) goes through here too: on 3.8 its index
+    came wrapped, and the phone read ``d[""]``.
+    """
+    return normalise(ast.parse(source, filename=filename, mode=mode))
+
+
+class _To38(ast.NodeTransformer):
+    """The 3.9 shape back to the one 3.8's ``compile()`` takes.
+
+    ``index`` and ``ext`` are 3.8's ``ast.Index`` and ``ast.ExtSlice``; the
+    tests hand in look-alikes, since later versions cannot make them.
+    """
+
+    def __init__(self, index, ext):
+        self.index, self.ext = index, ext
+
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+        part = node.slice
+        if isinstance(part, ast.Slice):
+            return node
+        if isinstance(part, ast.Tuple) and any(isinstance(e, ast.Slice) for e in part.elts):
+            node.slice = self.ext(dims=[e if isinstance(e, ast.Slice) else self.index(value=e)
+                                        for e in part.elts])
+        else:
+            node.slice = self.index(value=part)
+        return node
+
+
+def native(tree):
+    """``tree`` in the shape ``compile()`` takes on the Python running.
+
+    Everything after ``parse`` holds the 3.9 shape, and 3.8's ``compile()``
+    refuses it ("expected some sort of slice"). module_constants.py works out
+    ``FIRST = NAMES[0].title()`` at build by compiling the tree; on 3.8 that
+    failed without a word and FIRST was never declared, so javac stopped.
+    """
+    if sys.version_info >= (3, 9):
+        return tree
+    return ast.fix_missing_locations(_To38(ast.Index, ast.ExtSlice).visit(tree))

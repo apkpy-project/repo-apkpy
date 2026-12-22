@@ -38,6 +38,14 @@ final class Java2DBackend implements RenderBackend {
     private final Map<String, BufferedImage> regions = new HashMap<String, BufferedImage>();
     private final Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 16);
 
+    /** The Studio's scene editor: where a TEXT command's letters are, in its own units: {left, top, right, bottom}. */
+    double[] textBox(DrawCommand c) {
+        FontMetrics m = g.getFontMetrics((c.face instanceof Font ? (Font) c.face : font).deriveFont((float) c.size));
+        double width = m.stringWidth(c.text);
+        double x = c.align < 0 ? c.x : c.align == 0 ? c.x - width / 2 : c.x - width;
+        return new double[]{x, c.y - m.getAscent(), x + width, c.y + m.getDescent()};
+    }
+
     void setGraphics(Graphics2D graphics) {
         g = graphics;
         base = graphics.getTransform();    // includes the display scale on HiDPI screens

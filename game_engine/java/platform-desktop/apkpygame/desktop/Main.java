@@ -61,6 +61,11 @@ public final class Main {
         File bundle = new File(a.containsKey("bundle") ? a.get("bundle") : ".");
         String scene = a.get("scene");
         String args = a.containsKey("args") ? a.get("args") : "";
+        if (a.containsKey("layout")) {
+            // --layout: the Studio's scene editor asks for pictures of scenes, laid out (see Layout)
+            Layout.run(bundle);
+            return;
+        }
         if (a.containsKey("embed")) {
             // --embed WxH [--fps N]: no window; frames on stdout for the ApkPy Previewer (see Embed)
             String[] size = a.get("embed").split("x");
@@ -97,6 +102,7 @@ public final class Main {
         DesktopPlatform platform = new DesktopPlatform(bundle, store, !screenshot && !a.containsKey("mute"));
         if (screenshot) {
             // --screenshot PNG [--steps N] [--width W --height H]: N steps, one frame, no window
+            Game.seedForZero = 1;                   // the same picture each time
             Game game = Game.load(platform);
             game.start(scene, args);
             int steps = a.containsKey("steps") ? Integer.parseInt(a.get("steps")) : 60;

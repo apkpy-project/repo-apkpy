@@ -3,6 +3,8 @@ import ast
 import json
 
 from ...features import push as push_feature
+from ...features import screen_motion as screen_motion_feature
+from ...features import expander as expander_feature
 from ...features import chart as chart_feature
 from ...features import choice as choice_feature
 from ...features import field as field_feature
@@ -34,6 +36,8 @@ from ...features import function_values as function_values_feature
 from ...features import notifications as notifications_feature
 from ...features import camera as camera_feature
 from ...features import camera_view as camera_view_feature
+from ...features import motion as motion_feature
+from ...features import enabled as enabled_feature
 from .... import motion
 from ....theme import component_style
 from ... import unsupported
@@ -42,7 +46,7 @@ from ..expressions import (
     _callback_call_args, _cmds_definitely_return, _cond_to_java, _escape_java_literal,
     _forget_numberish, _https_body_java, _https_timeout_java, _if_compare_cond, _note_numberish,
     _parenthesized, _raw_item_java, _rich_set_value_java, _sql_params_java, _storage_default_java,
-    _storage_key_java, _text_value_java, _track_json_struct,
+    _argument_java, _storage_key_java, _text_value_java, _track_json_struct,
 )
 from ..statements import (
     _ITEM_COUNT, _ITEM_ONCE, _ITEM_SHARED, _ITEM_SHARED_JAVA, _ITEM_STACK, _assign_rhs_java,
@@ -184,29 +188,12 @@ class Commands:
             f"{open_arg}, {message_arg}, {close_arg}, {error_arg});"
         )
 
-    def _emit_screen_transition(self, command, indent):
-        """Slide the next screen in, when the app asked for it.
-
-        overridePendingTransition is deprecated at the targetSdk this project
-        generates, so API 34+ gets overrideActivityTransition and older devices
-        keep the old call. Without the guard the animation is simply dropped on
-        new Android versions, silently.
-        """
-        lines = self.lines
-        kind = (command or {}).get('transition') or 'none'
-        if kind == 'none' or motion.is_disabled(self._theme_motion):
-            return
-        self._screen_transitions_used.add(kind)
-        enter = f"R.anim.apkpy_{kind}_enter"
-        exit_ = f"R.anim.apkpy_{kind}_exit"
-        lines.append(
-            f"{indent}if (android.os.Build.VERSION.SDK_INT >= 34) {{")
-        lines.append(
-            f"{indent}    overrideActivityTransition("
-            f"OVERRIDE_TRANSITION_OPEN, {enter}, {exit_});")
-        lines.append(f"{indent}}} else {{")
-        lines.append(f"{indent}    overridePendingTransition({enter}, {exit_});")
-        lines.append(f"{indent}}}")
+    def _start_screen(self, command, intent, indent):
+        """The lines that open the next screen, with its transition and heroes."""
+        return screen_motion_feature.start_lines(
+            self.class_name, intent, screen_motion_feature.kind_of(command, self.styles),
+            screen_motion_feature.shared(self.heroes, self.screen_id, command.get('to_screen_id')),
+            self.styles, indent)
 
     def _visibility_ms(self, comp_dict):
         """Duration for one component: CSS ``transition:`` over the preset."""
@@ -375,6 +362,9 @@ class Commands:
                 duration = max(500, int(c.get('duration', 3000)))
                 lines.append(f"{indent}{{")
                 lines.append(f"{indent}    Snackbar _apkpyBar = Snackbar.make(findViewById(android.R.id.content), String.valueOf({msg_expr}), Snackbar.LENGTH_INDEFINITE);")
+                if self.bottom_nav_info:
+                    lines.append(f"{indent}    android.view.View _apkpyNavBar = findViewById(R.id.bottom_nav);")
+                    lines.append(f"{indent}    if (_apkpyNavBar != null && _apkpyNavBar.isShown()) _apkpyBar.setAnchorView(_apkpyNavBar);")
                 lines.append(f"{indent}    _apkpyBar.setDuration({duration});")
                 if c.get('action_node'):
                     action_expr = self._val_to_java(c['action_node'])
@@ -441,7 +431,7 @@ class Commands:
             elif c['type'] == 'function_call' and function_values_feature.is_call_name(c['name']):
                 # f(x) on a line of its own, f a function kept in a value.
                 lines.append(f"{indent}_apkpyCall(" + ", ".join(
-                    "String.valueOf(%s)" % self._val_to_java(a) for a in c.get('args_nodes', [])) + ");")
+                    _argument_java(a, self._val_to_java) for a in c.get('args_nodes', [])) + ");")
             elif c['type'] == 'function_call':
                 if c['name'] not in functions_map:
                     unsupported.raise_unknown_function(
@@ -667,10 +657,9 @@ class Commands:
                 lines.append(f"{indent}Intent _navIntent = new Intent({class_name}.this, {to_class}.class);")
                 for k, v_node in (c.get('data') or []):
                     lines.append(f"{indent}_navIntent.putExtra(\"{_escape_java_literal(str(k))}\", String.valueOf({self._val_to_java(v_node)}));")
-                lines.append(f"{indent}startActivity(_navIntent);")
-                self._emit_screen_transition(c, indent)
+                lines.extend(self._start_screen(c, "_navIntent", indent))
             elif c['type'] == 'navigate_back':
-                lines.append(f"{indent}{class_name}.this.finish();")
+                lines.append(f"{indent}{class_name}.this.{'finishAfterTransition' if self.uses_heroes else 'finish'}();")
             elif c['type'] == 'request_permission':
                 lines.append(f"{indent}ActivityCompat.requestPermissions({class_name}.this, new String[]{{Manifest.permission.{c['perm']}}}, PERMISSION_REQ_{c['perm']});")
             elif c['type'] == 'if_has_permission':
@@ -829,11 +818,11 @@ class Commands:
                 lines.append(f"{indent}{_decl}{c['var']} = {val_java};")
                 _track_json_struct(c['var'], c['val_node'], self._json_struct_vars, self._struct_kinds, self._kind_of)
                 _ne_t = self._numeric_java_expr(c['val_node'])
+                _note_numberish(c['var'], c['val_node'], self._numeric_java_expr, _ne_t)
                 if _ne_t is not None:
                     self._numeric_vars[c['var']] = _ne_t[1]
                 else:
                     self._numeric_vars.pop(c['var'], None)
-                _note_numberish(c['var'], c['val_node'], self._numeric_java_expr, _ne_t)
                 # k = data["n"]: the item beside its text, so a list, a dict,
                 # dumps() or a comparison gets 5 and not "5" (_mark_item_names).
                 if getattr(c['val_node'], _ITEM_SHARED, None) == c['var'] \
@@ -1071,6 +1060,21 @@ class Commands:
                     _state_java = f"String.valueOf({self._val_to_java(_node)})"
                 if jv:
                     lines.append(f"{indent}_apkpySetState(R.id.{jv}, {_state_java});")
+            elif c['type'] == 'comp_animate':
+                jv = self._visible_view_of(c['py_var'])
+                if jv:
+                    lines.extend(motion_feature.java(self, indent, c, jv))
+            elif c['type'] == 'comp_swap':
+                motion_feature.emit_swap(self, indent, c)
+            elif c['type'] == 'comp_expander':
+                expander_feature.emit(self, lines, indent, c)
+            elif c['type'] == 'comp_enabled':
+                jv = self._visible_view_of(c['py_var'])
+                if jv:
+                    lines.extend(enabled_feature.java(indent, c, jv))
+                else:
+                    self._pending_put(indent, c, pending_views_feature.ENABLED,
+                                      '"1"' if c['on'] else '"0"')
             elif c['type'] == 'comp_visibility':
                 jv = self._visible_view_of(c['py_var'])
                 if jv:

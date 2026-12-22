@@ -499,6 +499,17 @@ class TheAccessibilityTests(unittest.TestCase):
         self.assertIn('home.t', found)
         self.assertIn(':1', found)
 
+    def test_a_numeric_bold_weight_is_bold(self):
+        # 20sp bold is large text (3:1). 'font-weight: 700' was read as not
+        # bold and held to 4.5:1, while 'bold' passed.
+        for weight, named in (('700', False), ('bold', False), ('800', False),
+                              ('600', True), ('400', True)):
+            found = self._audit('label("Hi", id="t", screen=home)',
+                                style='\nhome { background-color: #FFFFFF; }\n'
+                                      't { color: #8A8A8A; font-size: 20px; '
+                                      'font-weight: %s; }\n' % weight)
+            self.assertEqual('home.t' in found, named, weight)
+
     def test_the_background_is_the_one_actually_painted(self):
         """Reading only body/theme said white for every app.
 

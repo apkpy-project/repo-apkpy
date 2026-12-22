@@ -1,4 +1,5 @@
 """onCreate, from its first line to its last."""
+from ...features import screen_motion as screen_motion_feature
 from ...features import web_page as web_page_feature
 from ...features import sheet as sheet_feature
 from ...features import data as data_feature
@@ -6,11 +7,15 @@ from ...features import jobs as jobs_feature
 from ...features import font_weight as font_weight_feature
 from ...features import pending_views as pending_views_feature
 from ...features import keyboard as keyboard_feature
+from ...features import glass as glass_feature
+from ...features.tabs import page_insets_lines as tab_page_insets_lines
 from ....theme import nav_look as _nav_look
 from ....theme import component_style
-from ..state import _I18N, _PENDING_TARGETS, _USES_CRASH, _USES_FLASHLIGHT, _WARM_WEB
+from .... import state_rules as _state_rules
+from ..state import _I18N, _PENDING_TARGETS, _USES_CRASH, _USES_FLASHLIGHT, _USES_GLASS, _WARM_WEB
 from ..style import (
     _android_drawable_name, _color_java, _get_style_bg, _parse_font_size, _resolve_color,
+    _parse_radii,
 )
 from ..resources_xml import _drawer_item_id, _safe_android_id
 from ..expressions import _callback_call_args, _escape_java_literal
@@ -67,7 +72,13 @@ class OnCreate:
         ])
 
         lines.append("    @Override")
-        lines.append("    protected void onCreate(Bundle savedInstanceState) {")
+        if self.tab_mode:
+            # A tab's onCreate runs in a window that is already there: what
+            # had to come before super.onCreate (how the app looks, its
+            # language) is asked for apart, before the host makes its window.
+            lines.append("    protected void apkpyEarly(Bundle savedInstanceState) {")
+        else:
+            lines.append("    protected void onCreate(Bundle savedInstanceState) {")
         if self.secure_screen:
             # Before setContentView, or the first frame can still be captured.
             lines.append("        // secure_screen(): no screenshots, and blank in recents.")
@@ -98,9 +109,20 @@ class OnCreate:
             lines.append('                    androidx.core.os.LocaleListCompat'
                          '.forLanguageTags(_apkpyLanguage));')
             lines.append('        }')
+        if self.uses_heroes and not self.tab_mode:
+            lines.append("        getWindow().requestFeature(android.view.Window.FEATURE_ACTIVITY_TRANSITIONS);")
+        if self.tab_mode:
+            # The host asks for the transitions, once, for its window.
+            lines.append("    }")
+            lines.append("")
+            lines.append("    @Override")
+            lines.append("    protected void onCreate(Bundle savedInstanceState) {")
         lines.append("        super.onCreate(savedInstanceState);")
         lines.append("")
         lines.append(f"        setContentView(R.layout.activity_screen_{screen_id});")
+        if self.uses_screen_motion:
+            # After the layout: the colour between two screens is this one's.
+            lines.append("        ApkpyScreenMotion.arrived(this);")
         # Bold on phones whose font theme forgets it; nothing elsewhere.
         lines.append(font_weight_feature.ACTIVITY_WATCH)
         lines.extend(sheet_feature.inflate_lines(self._screen_sheets, screen_id))
@@ -124,6 +146,7 @@ class OnCreate:
         # Theme system bars. Activities with an app bar draw edge-to-edge behind a
         # transparent status bar, so its inset is contained inside the toolbar's
         # 64dp instead of adding a second row above it.
+        _window_look_from = len(lines)
         _theme = styles.get('__theme__', {})
         if _theme:
             _status = _resolve_color(_theme.get('background', '#000000'))
@@ -182,13 +205,37 @@ class OnCreate:
             lines.append("")
         # After the theme's flags, which decide by day/night alone.
         lines.append("        _apkpySystemIconsFollowBackground();")
+        if self.tab_mode:
+            self._tab_window_look = lines[_window_look_from:]
+            del lines[_window_look_from:]
+            lines.append("        apkpyWindowLook();")
         if _WARM_WEB[0] and screen_id == start_screen_id and not web_page_feature.uses(self.components):
             lines.append(web_page_feature.warm_java())
         lines.append("")
 
         # Bottom navigation setup
-        if self.bottom_nav_info:
+        if self.tab_mode:
+            if not _nav_look(styles)['floating']:
+                lines.extend(tab_page_insets_lines())
+                lines.append("")
+        elif self.bottom_nav_info:
             lines.append("        BottomNavigationView bottomNav = findViewById(R.id.bottom_nav);")
+            _nav_glass_look = _nav_look(styles)
+            if _nav_glass_look['glass'] is not None:
+                # The bar's own colour is the tint, at the kind's strength.
+                _nav_own = dict(styles.get('bottom_nav') or {})
+                _nav_own['background-color'] = _nav_own.get('background-color') or _nav_glass_look['bar']
+                _nav_glass = glass_feature.setup_java(
+                    "        ", "bottomNav", _nav_own, styles.get('__theme__', {}),
+                    _color_java, _resolve_color, radius_dp=_nav_glass_look['radius'])
+                if _nav_glass:
+                    _USES_GLASS[0] = True
+                    lines.extend(_nav_glass)
+                    # The chosen tab is a drop of glass that slides to the next.
+                    _tabs = list(self.bottom_nav_info['screen_ids'])
+                    lines.append(glass_feature.bar_java(
+                        "        ", "bottomNav", _tabs.index(screen_id) if screen_id in _tabs else -1,
+                        _color_java(_resolve_color(_nav_glass_look['pill']))))
             # A barra vai ate ao fundo do ecra. O pai dela (fitsSystemWindows)
             # guardava a zona do gesto como padding e mostrava la a cor da pagina:
             # uma faixa preta por baixo da barra, vista num telemovel. Agora o pai
@@ -213,13 +260,20 @@ class OnCreate:
             lines.append("        }")
             # Telemoveis antes do edge-to-edge desenham a barra do sistema a parte:
             # a mesma cor da barra de baixo, e icones que se vejam em cima dela.
-            lines.append("        if (bottomNav.getBackground() instanceof android.graphics.drawable.ColorDrawable) {")
-            lines.append("            int _apkpyNavBg = ((android.graphics.drawable.ColorDrawable) bottomNav.getBackground()).getColor();")
-            lines.append("            getWindow().setNavigationBarColor(_apkpyNavBg);")
-            lines.append("            new androidx.core.view.WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView())")
-            lines.append("                    .setAppearanceLightNavigationBars(")
-            lines.append("                            androidx.core.graphics.ColorUtils.calculateLuminance(_apkpyNavBg) > 0.5);")
-            lines.append("        }")
+            # The colour comes from the build: Material puts a drawable of its
+            # own over the background, so asking the view for a ColorDrawable
+            # never found one. A floating bar has the page under it instead.
+            if not _nav_look(styles)['floating']:
+                _bar_colour = _color_java(_resolve_color(_nav_look(styles)['bar']))
+                lines.append(f"        int _apkpyNavBg = {_bar_colour};")
+                lines.append("        if (android.graphics.Color.alpha(_apkpyNavBg) == 255) {")
+                lines.append("            getWindow().setNavigationBarColor(_apkpyNavBg);")
+                # With three buttons Android lays a veil of its own over it.
+                lines.append("            if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);")
+                lines.append("            new androidx.core.view.WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView())")
+                lines.append("                    .setAppearanceLightNavigationBars(")
+                lines.append("                            androidx.core.graphics.ColorUtils.calculateLuminance(_apkpyNavBg) > 0.5);")
+                lines.append("        }")
             lines.append("        _navReady = false;")
             lines.append(f"        bottomNav.setSelectedItemId(R.id.nav_{screen_id});")
             lines.append("        _navReady = true;")
@@ -352,6 +406,8 @@ class OnCreate:
             'rich': 0,
         }
         self._gen_java_comps(self.components, "layout")
+        self._keyframes_in_on_create()
+        self._haptics_in_on_create()
         if keyboard_feature.has_typed_field(all_comps_flat):
             lines.append("        " + keyboard_feature.KEEP_CALL)
 
@@ -559,9 +615,24 @@ class OnCreate:
             lines.append("                    androidx.core.view.WindowInsetsCompat.Type.systemBars()")
             lines.append("                    | androidx.core.view.WindowInsetsCompat.Type.displayCutout()")
             lines.append("                    | androidx.core.view.WindowInsetsCompat.Type.ime());")
-            lines.append("            view.setPadding(apkpyEdges.left, 0, apkpyEdges.right, apkpyEdges.bottom);")
+            if self.bottom_nav_info and not _nav_look(self.styles)['floating']:
+                # The bar takes the gesture area, so its colour runs to the
+                # edge. Both took it: the bar grew by it and the root left it
+                # free again below, in the screen's colour. Over the keyboard
+                # there is no gesture area to keep clear of.
+                lines.append("            boolean apkpyTyping = windowInsets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime());")
+                lines.append("            view.setPadding(apkpyEdges.left, 0, apkpyEdges.right, apkpyTyping ? apkpyEdges.bottom : 0);")
+                if not self.tab_mode:
+                    lines.append("            bottomNav.setPadding(bottomNav.getPaddingLeft(), bottomNav.getPaddingTop(),")
+                    lines.append("                    bottomNav.getPaddingRight(), apkpyTyping ? 0 : apkpyEdges.bottom);")
+            else:
+                lines.append("            view.setPadding(apkpyEdges.left, 0, apkpyEdges.right, apkpyEdges.bottom);")
             lines.append("            return windowInsets;")
             lines.append("        });")
+            if self.bottom_nav_info and not self.tab_mode:
+                # Material's own listener adds the system bars (and the
+                # keyboard) to the bar once more.
+                lines.append("        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(bottomNav, (view, windowInsets) -> windowInsets);")
             lines.append("        MaterialToolbar apkpyToolbar = findViewById(R.id.apkpy_toolbar);")
             lines.append("        final int apkpyToolbarContentHeight = Math.round(48 * getResources().getDisplayMetrics().density);")
             lines.append("        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(apkpyToolbar, (view, windowInsets) -> {")
@@ -696,12 +767,37 @@ class OnCreate:
                     lines.append(f"                Intent intent = new Intent({self.class_name}.this, {to_class}.class);")
                     for k, v_node in (nav_info.get('data') or []):
                         lines.append(f"                intent.putExtra(\"{k}\", String.valueOf({self._val_to_java(v_node)}));")
-                    lines.append(f"                startActivity(intent);")
-                    self._emit_screen_transition(nav_info, "                ")
+                    lines.extend(self._start_screen(nav_info, "intent", "                "))
                 
                 lines.append(f"            }}")
                 lines.append(f"        }});")
+                if comp['comp_type'] == 'container':
+                    _ripple = self._box_ripple_java(comp)
+                    if _ripple:
+                        lines.append(f"        _apkpyRipple(findViewById(R.id.{btn_java_var}), {_ripple});")
+                        self._uses_ripple = True
                 lines.append("")
+
+    def _box_ripple_java(self, comp):
+        """The colour and corners of the ripple a tapped container shows, or
+        None (state_rules.tap_layer). A MaterialCardView has its own."""
+        own = component_style(self.styles, 'container', comp.get('id'), include_body=False)
+        if not _state_rules.tap_layer(own):
+            return None
+        ink = own.get('color')
+        if ink:
+            colour = 'android.graphics.Color.parseColor("%s")' % _state_rules.layer_colour(
+                _resolve_color(ink))
+        elif self.styles.get('__theme__'):
+            colour = 'androidx.core.content.ContextCompat.getColor(this, R.color.apkpy_state_layer)'
+        else:
+            body = component_style(self.styles, 'container', comp.get('id'))
+            colour = 'android.graphics.Color.parseColor("%s")' % _state_rules.layer_colour(
+                _resolve_color(body.get('color') or '#212121'))
+        corners = _parse_radii(own)
+        if not isinstance(corners, tuple):
+            corners = (corners,) * 4
+        return colour + ', ' + ', '.join('%sf' % c for c in corners)
 
     def _write_player_controls(self):
         """now_playing, audio.controls, the mini player and the like button, kept up to date by a tick."""
@@ -987,4 +1083,93 @@ class OnCreate:
                 lines, "        ", self.screen_job_observers, self.class_name,
             )
 
+        lines.extend(screen_motion_feature.name_lines(
+            self.all_comps_flat, self.heroes.get(self.screen_id, ()), "        "))
+        if self.kept_lists:
+            lines.append("")
+            lines.append("        // After a rotation: the rows as they were, over what was just written.")
+            lines.append("        _apkpyRestoreLists();")
+
         lines.append("    }")
+        if self.tab_mode:
+            lines.append("")
+            lines.append("    // The window is every tab's: shown again, this tab paints its bars again.")
+            lines.append("    @Override")
+            lines.append("    protected void apkpyWindowLook() {")
+            lines.extend(getattr(self, '_tab_window_look', []))
+            lines.append("    }")
+
+
+def tabs_host_bar_lines(styles):
+    """The bar of the tabs' host (features/tabs.py): what each tab's onCreate
+    did to the bar it had of its own.
+
+    Returns (setup, look, switch): the bar made ready once, in onCreate
+    (`bottomNav`, the first tab in `first`); the bar's say over the window,
+    said again after each tab's own (the colour under it); and what follows
+    another tab being shown (`index`).
+    """
+    setup, look, switch = [], [], []
+    _look = _nav_look(styles)
+    if _look['glass'] is not None:
+        # The bar's own colour is the tint, at the kind's strength.
+        _nav_own = dict(styles.get('bottom_nav') or {})
+        _nav_own['background-color'] = _nav_own.get('background-color') or _look['bar']
+        _nav_glass = glass_feature.setup_java(
+            "        ", "bottomNav", _nav_own, styles.get('__theme__', {}),
+            _color_java, _resolve_color, radius_dp=_look['radius'])
+        if _nav_glass:
+            _USES_GLASS[0] = True
+            setup.extend(_nav_glass)
+            setup.append(glass_feature.bar_java(
+                "        ", "bottomNav", "first", _color_java(_resolve_color(_look['pill']))))
+            switch.append(glass_feature.bar_to_java("        ", "apkpyBar", "index"))
+    floating = _look['floating']
+    setup += [
+        "        final android.view.ViewGroup.MarginLayoutParams _apkpyBarAt =",
+        "                (android.view.ViewGroup.MarginLayoutParams) bottomNav.getLayoutParams();",
+        "        final int _apkpyLeft = _apkpyBarAt.leftMargin, _apkpyRight = _apkpyBarAt.rightMargin,",
+        "                _apkpyBottom = _apkpyBarAt.bottomMargin;",
+        "        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(bottomNav, (_bv, _bi) -> {",
+        "            androidx.core.graphics.Insets _bars = _bi.getInsets(",
+        "                    androidx.core.view.WindowInsetsCompat.Type.systemBars()",
+        "                    | androidx.core.view.WindowInsetsCompat.Type.displayCutout());",
+        "            apkpyTyping = _bi.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime());",
+    ]
+    if floating:
+        # A card over the page, kept clear of the gesture bar and the sides
+        # as the screen's root used to keep it.
+        setup += [
+            "            _apkpyBarAt.leftMargin = _apkpyLeft + _bars.left;",
+            "            _apkpyBarAt.rightMargin = _apkpyRight + _bars.right;",
+            "            _apkpyBarAt.bottomMargin = _apkpyBottom + _bars.bottom;",
+            "            _bv.setLayoutParams(_apkpyBarAt);",
+        ]
+    else:
+        # Down to the edge: the gesture area is inside the bar, in its
+        # colour, and the items stay above it. Over the keyboard there is no
+        # gesture area to keep clear of.
+        setup += [
+            "            _bv.setPadding(_bars.left, _bv.getPaddingTop(), _bars.right, apkpyTyping ? 0 : _bars.bottom);",
+        ]
+    setup += [
+        "            return _bi;",
+        "        });",
+        "        androidx.core.view.ViewCompat.requestApplyInsets(bottomNav);",
+    ]
+    if not floating:
+        # Phones before edge to edge draw the system's bar apart: the bottom
+        # bar's colour, and icons that show on it. The colour comes from the
+        # build: Material lays a drawable of its own over the background.
+        _bar_colour = _color_java(_resolve_color(_look['bar']))
+        look += [
+            f"        int _apkpyNavBg = {_bar_colour};",
+            "        if (android.graphics.Color.alpha(_apkpyNavBg) == 255) {",
+            "            getWindow().setNavigationBarColor(_apkpyNavBg);",
+            "            if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);",
+            "            new androidx.core.view.WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView())",
+            "                    .setAppearanceLightNavigationBars(",
+            "                            androidx.core.graphics.ColorUtils.calculateLuminance(_apkpyNavBg) > 0.5);",
+            "        }",
+        ]
+    return setup, look, switch

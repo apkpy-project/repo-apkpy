@@ -22,7 +22,8 @@ from .. import i18n as i18n_feature
 
 from .state import (
     _CUR_LIST_ARGS, _ELSEWHERE_EMPTY, _GLOBALS, _I18N, _MODULE_LISTS, _MODULE_STRUCT_TEXT,
-    _MUTATED_LISTS, _NUMBERISH_NAMES, _NUMERIC_CONST_TEXT, _NUMERIC_RETURNS, _RAW_LOOP_VARS,
+    _MUTATED_LISTS, _NUMBERISH_NAMES, _NUMBERISH_RETURNS,
+    _NUMERIC_CONST_TEXT, _NUMERIC_RETURNS, _OWN_T, _RAW_LOOP_VARS,
 )
 from .kinds import (
     _DICT_VALUE_METHODS, _dict_receiver, _int_literal, _is_split_call, _json_call, _kind_from,
@@ -176,6 +177,13 @@ def _math_java(node, val_to_java):
     return '_apkpyFloat(_apkpyMathCheck(%s))' % (entry[1] % tuple(numbers))
 
 
+def _is_translation_call(node):
+    """t("save"), unless `def t` in the module makes it a function of the app."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == 't' and not _OWN_T[0] and len(node.args) == 1
+            and isinstance(node.args[0], ast.Constant))
+
+
 def _translation_mark(node):
     """``t("save")`` -> a mark the layout writer turns into a resource.
 
@@ -183,10 +191,7 @@ def _translation_mark(node):
     The generator reads your module rather than running it, so this is where
     a translation call stops being syntax and starts being a placeholder.
     """
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == 't' and len(node.args) == 1
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)):
+    if not (_is_translation_call(node) and isinstance(node.args[0].value, str)):
         return None
     key = node.args[0].value
     if not i18n_feature.KEY_PATTERN.match(key):
@@ -281,7 +286,23 @@ def _text_value_java(node, val_to_java):
             return "ApkpyValues.NONE"
         if isinstance(node.value, bool):
             return "ApkpyValues.TRUE" if node.value else "ApkpyValues.FALSE"
-    return "String.valueOf(%s)" % val_to_java(node)
+    java = "String.valueOf(%s)" % val_to_java(node)
+    if _kind_from(val_to_java, node) in ('list', 'dict'):
+        # Inside the function nothing else says it was a list: an empty one
+        # read as the text "[]", and `if xs:` was true.
+        return "ApkpyValues.container(%s)" % java
+    return java
+
+
+def _argument_java(node, val_to_java):
+    """A value handed to a function of the app, which receives it as text."""
+    java = _text_value_java(node, val_to_java)
+    if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, bool)):
+        return java
+    numeric = getattr(val_to_java, 'numeric', None)
+    if numeric is not None and numeric(node) is not None:
+        return "ApkpyValues.number(%s)" % java
+    return java
 
 
 def _may_be_singleton(node):
@@ -584,7 +605,7 @@ def _list_call_java(node, val_to_java):
         return f"_apkpyChars(String.valueOf({value})).toString()"
     if kind == 'dict':
         return f"_apkpyKeys(String.valueOf({value})).toString()"
-    return f"_apkpyItems(String.valueOf({value})).toString()"
+    return f"ApkpyValues.json(_apkpyItems(String.valueOf({value})))"
 
 
 def _slice_java(node, val_to_java):
@@ -819,7 +840,7 @@ def _sorted_java(node, val_to_java):
     """
     items = "_apkpyItems(String.valueOf(%s))" % val_to_java(node.args[0])
     if node.func.id == 'reversed':
-        return "_apkpyReverse(%s.toString())" % items
+        return "_apkpyReverse(ApkpyValues.json(%s))" % items
     reverse = 'false'
     keys = None
     for kw in node.keywords:
@@ -840,7 +861,7 @@ def _sorted_java(node, val_to_java):
         reverse = _java_truth(kw.value, val_to_java)
     if keys is not None:
         return "_apkpySortBy(%s, String.valueOf(%s), %s)" % (items, val_to_java(keys), reverse)
-    return "_apkpySort(%s.toString(), %s)" % (items, reverse)
+    return "_apkpySort(ApkpyValues.json(%s), %s)" % (items, reverse)
 
 
 def _extreme_by_java(node, val_to_java):
@@ -994,11 +1015,21 @@ def _numberish(node, numeric):
             and node.func.id in _ALWAYS_NUMBERS and not node.keywords:
         return True
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+            and node.func.id in _NUMBERISH_RETURNS[0]:
+        return True                  # inc(3) of def inc(x): return x + 1
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
             and node.func.id in ('max', 'min') and len(node.args) >= 2 and not node.keywords \
             and any(_numberish(arg, numeric) for arg in node.args):
         return True                  # max("a", 1) is CPython's TypeError
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
         return _numberish(node.operand, numeric)
+    if isinstance(node, ast.IfExp):
+        # l * (1.0 + s) if l <= 0.5 else l + s - l * s: a number either way.
+        return _numberish(node.body, numeric) and _numberish(node.orelse, numeric)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == 'math' \
+            and (node.func.attr in _MATH_CALLS or node.func.attr in _MATH_INT_CALLS):
+        return True                  # math.sqrt(x) of an int or of a float
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, (ast.Sub, ast.Div, ast.FloorDiv, ast.Pow)):
             # A number whenever Python does not stop (str - str is its
@@ -1021,12 +1052,17 @@ def _note_numberish(var, value, numeric, known):
 
     ('arith', var) marks a name given what _apkpyArith answers when it is not
     surely a number (row["p"] * row["q"] is text if the data holds text), so
-    its sums are decided when the app runs too (_apkpyAddAny)."""
+    its sums are decided when the app runs too (_apkpyAddAny).
+
+    Called before *var* leaves the numbers: t = t + d[k] is a number because
+    t is one, and asked afterwards the next t + v was glued as text."""
+    is_number = known is None and _numberish(value, numeric)
+    is_arith = known is None and not is_number and _arith_result(value)
     _NUMBERISH_NAMES[0].discard(var)
     _NUMBERISH_NAMES[0].discard(('arith', var))
-    if known is None and _numberish(value, numeric):
+    if is_number:
         _NUMBERISH_NAMES[0].add(var)
-    elif known is None and _arith_result(value):
+    elif is_arith:
         _NUMBERISH_NAMES[0].add(('arith', var))
 
 
@@ -1246,6 +1282,10 @@ def _emit_function_dispatch(lines, functions_map, names, bool_callbacks):
     lines.append("    /** f(x) of a function kept in a value: the one its name says, with")
     lines.append("     *  Python's TypeError when the number of arguments is wrong. */")
     lines.append("    private String _apkpyCall(String fn, String... args) {")
+    # key=None called: CPython names the kind it was given.
+    lines.append("        if (fn == ApkpyValues.NONE) {")
+    lines.append('            throw new ApkpyValues.Raised("TypeError", "\'NoneType\' object is not callable");')
+    lines.append("        }")
     lines.append('        switch (fn == null ? "" : fn) {')
     for name in names:
         info = functions_map[name]
@@ -1254,8 +1294,10 @@ def _emit_function_dispatch(lines, functions_map, names, bool_callbacks):
         required = [p for p in params if p not in defaults]
         quoted = ", ".join('"%s"' % p for p in params)
         lines.append('            case "%s": {' % name)
+        # TypeError names the function as the app wrote it, not f_apkpy_1.
+        from ..features.redefinitions import SHOWN as renamed
         lines.append('                _apkpyArity("%s", %d, %d, args.length, new String[]{%s});'
-                     % (name, len(required), len(params), quoted))
+                     % (renamed.get(name, name), len(required), len(params), quoted))
         values = []
         for i, p in enumerate(params):
             value = "args[%d]" % i
@@ -2062,13 +2104,13 @@ def _callback_call_args(name, nodes, val, functions_map, boolean_first=(), bool_
             if expression is None:
                 unsupported.raise_untranslated_condition(node)
             result.append(expression)
-        elif isinstance(node, ast.Constant) and (node.value is None
-                                                 or isinstance(node.value, bool)):
-            # None/True/False reach a text parameter as the app's own values,
-            # which `if flag:` and `is None` recognise inside the function.
-            result.append(_text_value_java(node, val))
         else:
-            result.append(f"String.valueOf({val(node)})")
+            # None, True, False and an empty list reach a text parameter as the
+            # app's own values, which `if flag:` and `is None` recognise inside
+            # the function. A parameter only ever given numbers is read as one.
+            numbers = functions_map.get(name, {}).get('numeric_args') or {}
+            result.append(_text_value_java(node, val) if target in numbers
+                          else _argument_java(node, val))
     return ", ".join(result)
 
 
@@ -2083,7 +2125,7 @@ def _ternary_to_java(node, val_to_java, bool_names=()):
     cond = _cond_to_java(node.test, val_to_java, bool_names)
     if not cond:
         return None
-    return f"({cond} ? String.valueOf({val_to_java(node.body)}) : String.valueOf({val_to_java(node.orelse)}))"
+    return f"({cond} ? {_text_value_java(node.body, val_to_java)} : {_text_value_java(node.orelse, val_to_java)})"
 
 
 # Os `if` cujos dois ramos podem devolver. Servem aos dois geradores: o Worker
@@ -2201,7 +2243,7 @@ def _emit_json_add_collection_items(
     )
     lines.append(
         f"{indent}            {target_java}.add("
-        f"((org.json.JSONObject) _vc_item_{sfx}).toString());"
+        f"ApkpyValues.json(_vc_item_{sfx}));"
     )
     lines.append(f"{indent}        }} else {{")
     lines.append(

@@ -1,6 +1,8 @@
 """A component of a screen, with its arguments: button(), card(), list_view() and the rest."""
 import ast
 
+from ....diagnostics import ApkpyError
+
 from ...features import pager as pager_feature
 from ...features import chart as chart_feature
 from ...features import choice as choice_feature
@@ -12,12 +14,15 @@ from .... import field_rules as _field_rules
 from ...features import sheet as sheet_feature
 from ...features import zoom as zoom_feature
 from ...features import gestures as gestures_feature
+from ...features import list_motion as list_motion_feature
+from ...features import expander as expander_feature
 from .... import chart_rules as _chart_rules
 from ...features import maps as maps_feature
 from ...features import rich_content as rich_content_feature
 from ...features import feeds as feeds_feature
 from ...features import file_picker as file_picker_feature
 from ...features import camera_view as camera_view_feature
+from ...features import screen_motion as screen_motion_feature
 from ....theme import (
     normalize_button_variant, normalize_card_variant, normalize_label_variant,
     normalize_skeleton_variant,
@@ -70,7 +75,7 @@ class ComponentReader:
             else 'button' if comp_type == 'upload_button'
             # A pager and each of its tabs are containers, marked: everything
             # done for a container (ids, shapes, callbacks inside) still holds.
-            else 'container' if comp_type in ('pager', 'tab')
+            else 'container' if comp_type in ('pager', 'tab', 'expander')
             else comp_type
         )
         comp = {'comp_type': normalized_type, 'screen_id': screen_id, '_py_var': py_var, 'children': []}
@@ -81,6 +86,10 @@ class ComponentReader:
         _described = self._kw_node(call.keywords, 'describe')
         if isinstance(_described, ast.Constant):
             comp['describe'] = str(_described.value or '')
+        _hero = self._kw_node(call.keywords, 'hero')
+        if _hero is not None:
+            comp['hero'] = screen_motion_feature.hero_written(
+                _hero, comp_type, getattr(call, 'lineno', 0))
         # Inside a row= template: visible="{field}" shows or hides this
         # component per item; a button's active="{field}" lights active_icon.
         for _flag in ('visible', 'active', 'active_icon'):
@@ -138,6 +147,9 @@ class ComponentReader:
             _tab_parent = self.component_vars.get(parent_var) if parent_var else None
             if not (_tab_parent and _tab_parent.get('_pager')):
                 pager_feature.refuse_orphan_tab(getattr(call, 'lineno', 0))
+
+        elif comp_type == 'expander':
+            expander_feature.parse(self, call, comp, py_var)
 
         elif comp_type == 'container':
             comp['id'] = self._kw(call.keywords, 'id')
@@ -206,7 +218,9 @@ class ComponentReader:
             self.component_vars[py_var] = comp
 
         if parent_var and parent_var in self.component_vars:
-            self.component_vars[parent_var]['children'].append(comp)
+            # parent=<an expander> is what opens under its title.
+            _holder = self.component_vars[parent_var]
+            _holder.get('_expander_body', _holder)['children'].append(comp)
         elif screen_id:
             self.screen_components.setdefault(screen_id, []).append(comp)
 
@@ -240,6 +254,21 @@ class ComponentReader:
             # so Android can call the same Python function on every text
             # change, just like the desktop Previewer already does.
             comp['on_change'] = on_change_node.id
+            # It is called with the text. Without a parameter Python raises
+            # at the first key, and the phone's build stopped in javac.
+            _changed = self.functions.get(on_change_node.id)
+            if _changed is not None and not _changed.get('args'):
+                raise ApkpyError(
+                    '%s() is called with the text, and takes nothing.' % on_change_node.id,
+                    code='U2053',
+                    title='on_change gets the text',
+                    cause='inputs(on_change=fn) calls fn with what is in the field, at every key.',
+                    expected='def %s(text):' % on_change_node.id,
+                    received='def %s():' % on_change_node.id,
+                    suggestions=['def %s(text):' % on_change_node.id],
+                    docs='https://repo-apkpy.pages.dev/ui-components/',
+                    line=getattr(call, 'lineno', 0),
+                )
         elif isinstance(on_change_node, ast.Lambda):
             # Any other lambda: a function of its own, so the same
             # listener calls it. It used to be dropped here.
@@ -600,6 +629,7 @@ class ComponentReader:
             comp['buffer'] = 2
         feeds_feature.parse_pagination(self, call, comp, py_var)
         gestures_feature.parse(self, call, comp)
+        list_motion_feature.parse(self, call, comp)
 
         row_node = self._kw_node(call.keywords, 'row')
         row_template = (self.component_vars.get(row_node.id)
@@ -883,6 +913,7 @@ class ComponentReader:
             self.screen_components[sid] = [item for item in roots if item not in expected]
         if parent_var and parent_var in self.component_vars:
             parent = self.component_vars[parent_var]
+            parent = parent.get('_expander_body', parent)
             parent['children'] = [item for item in parent['children'] if item not in expected]
             parent['children'].append(comp)
         elif screen_id:

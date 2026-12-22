@@ -66,7 +66,7 @@ class ThePhone(unittest.TestCase):
         self.assertIn('_apkpyStyledDialog(title, message, ok != null ? ok : '
                       'getString(android.R.string.ok), null, null, null);', self.styled)
         self.assertIn('cancel != null ? cancel : getString(android.R.string.cancel),', self.styled)
-        self.assertNotIn('new AlertDialog.Builder', self.styled)
+        self.assertNotIn('MaterialAlertDialogBuilder', self.styled)
 
     def test_the_card_wears_the_stylesheet(self):
         self.assertIn('_apkpyDialogShape(0xFF12121D);', self.styled)
@@ -77,9 +77,9 @@ class ThePhone(unittest.TestCase):
         self.assertIn('Orientation.LEFT_RIGHT, new int[]{0xFF111111, 0xFF222222}', self.styled)
         self.assertIn('window.setDimAmount(0.60f);', self.styled)
 
-    def test_without_the_block_the_system_dialog_stays(self):
+    def test_without_the_block_it_is_materials_dialog(self):
         self.assertNotIn('_apkpyStyledDialog', self.plain)
-        self.assertIn('new AlertDialog.Builder', self.plain)
+        self.assertIn('MaterialAlertDialogBuilder', self.plain)
 
 
 if __name__ == '__main__':

@@ -133,6 +133,18 @@ public class ApkpyChart extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<float[]> hitRects = new ArrayList<>();
     private final ArrayList<float[]> hitSlices = new ArrayList<>();
+    // Values that move (chart_rules.grow): what is on screen, where it set
+    // off from, and how far it has gone (0 to 1).
+    static final long GROW_MS = __GROW_MS__L;
+    private float[] drawnBars = new float[0];
+    private float[][] drawnArcs = new float[0][];
+    private float drawnRing = 0f;
+    private float[] fromBars = new float[0];
+    private float[][] fromArcs = new float[0][];
+    private float fromRing = 0f;
+    private float grown = 1f;
+    private boolean growPending = false;
+    private android.animation.ValueAnimator growth;
 
     public ApkpyChart(Context context) {
         this(context, null);
@@ -197,6 +209,7 @@ public class ApkpyChart extends View {
         } catch (Exception ignored) {
             // Not a JSON array: nothing to draw, as an empty list draws.
         }
+        startGrowth();
         requestLayout();
         invalidate();
     }
@@ -206,6 +219,7 @@ public class ApkpyChart extends View {
         this.ringMax = max;
         this.center = center;
         describeProgress();
+        startGrowth();
         invalidate();
     }
 
@@ -217,7 +231,44 @@ public class ApkpyChart extends View {
     public void setValue(float value) {
         this.ringValue = value;
         describeProgress();
+        startGrowth();
         invalidate();
+    }
+
+    /** What is on screen sets off from where it is towards the new numbers;
+     *  a chart that has not been drawn yet grows from nothing. */
+    private void startGrowth() {
+        fromBars = drawnBars;
+        fromArcs = drawnArcs;
+        fromRing = drawnRing;
+        if (growth != null) {
+            growth.cancel();
+            growth = null;
+        }
+        if (GROW_MS <= 0) {
+            grown = 1f;
+            return;
+        }
+        grown = 0f;
+        if (getWidth() == 0) {
+            // Not laid out yet: the first draw starts it, so a screen that
+            // opens with a chart sees all of it grow.
+            growPending = true;
+            return;
+        }
+        runGrowth();
+    }
+
+    private void runGrowth() {
+        growPending = false;
+        growth = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        growth.setDuration(GROW_MS);
+        growth.setInterpolator(__GROW_EASE__);
+        growth.addUpdateListener(animation -> {
+            grown = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+        growth.start();
     }
 
     /** What TalkBack says for a progress bar: "72%", as the ring shows it. */
@@ -335,6 +386,28 @@ public class ApkpyChart extends View {
         return new float[]{r, Math.min(width, Math.max(fraction * width, 2 * r))};
     }
 
+    /** chart_rules.grow: each of after on its way from where before had it. */
+    static float[] grow(float[] before, float[] after, float progress) {
+        float[] out = new float[after.length];
+        for (int i = 0; i < after.length; i++) {
+            float start = i < before.length ? before[i] : 0f;
+            out[i] = start + (after[i] - start) * progress;
+        }
+        return out;
+    }
+
+    /** chart_rules.grow_arcs: {start, sweep} of each slice on its way. */
+    static float[][] growArcs(float[][] before, float[][] after, float progress) {
+        float[][] out = new float[after.length][2];
+        for (int i = 0; i < after.length; i++) {
+            float start0 = i < before.length ? before[i][0] : (before.length > 0 ? 270f : -90f);
+            float sweep0 = i < before.length ? before[i][1] : 0f;
+            out[i][0] = start0 + (after[i][0] - start0) * progress;
+            out[i][1] = sweep0 + (after[i][1] - sweep0) * progress;
+        }
+        return out;
+    }
+
     static String sliceColor(int index, String itemColor, int series) {
         if (itemColor != null && !itemColor.isEmpty()) {
             return itemColor;
@@ -375,8 +448,12 @@ public class ApkpyChart extends View {
     /** Bold that survives a font theme: some phones (a Xiaomi with its own
      *  font) draw every weight of the system font from one variable file and
      *  never turn its weight axis, so DEFAULT_BOLD came out regular. */
+    private Typeface face;
+
     private void weight(boolean bold) {
-        text.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        // The app's typeface, which a new text has from the theme.
+        if (face == null) face = new android.widget.TextView(getContext()).getTypeface();
+        text.setTypeface(Typeface.create(face, bold ? Typeface.BOLD : Typeface.NORMAL));
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             try {
                 text.setFontVariationSettings(bold ? "'wght' 700" : null);
@@ -405,6 +482,9 @@ public class ApkpyChart extends View {
         if (width <= 2) {
             return;
         }
+        if (growPending) {
+            runGrowth();
+        }
         weight(false);
         text.setTextSize(labelSize * scaled);
         text.setColor(labelColor);
@@ -419,8 +499,15 @@ public class ApkpyChart extends View {
         }
     }
 
+    /** The ring's or the progress bar's share, on its way to the new one. */
+    private float shownRing() {
+        float target = ringFraction(ringValue, ringMax);
+        drawnRing = fromRing + (target - fromRing) * grown;
+        return drawnRing;
+    }
+
     private void drawProgress(Canvas canvas, float width) {
-        float[] bar = progressBar(ringFraction(ringValue, ringMax), width, drawHeight, cornerRadius);
+        float[] bar = progressBar(shownRing(), width, drawHeight, cornerRadius);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(track);
         canvas.drawRoundRect(new RectF(0, 0, dp(width), dp(drawHeight)), dp(bar[0]), dp(bar[0]), paint);
@@ -454,12 +541,18 @@ public class ApkpyChart extends View {
             centeredText(canvas, formatNumber(k * step), dp(left - 6), dp(y), Paint.Align.RIGHT);
         }
         float slot = count == 0 ? 0 : plotW / count;
+        float[] target = new float[count];
+        for (int i = 0; i < count; i++) {
+            target[i] = top > 0 ? (float) Math.max(0, Math.min(1, values.get(i) / top)) : 0f;
+        }
+        float[] shown = grow(fromBars, target, grown);
+        drawnBars = shown;
         if ("bar".equals(kind)) {
             float barWidth = slot * (1f - BAR_GAP);
             float corner = cornerRadius >= 0 ? cornerRadius : BAR_RADIUS;
             paint.setStyle(Paint.Style.FILL);
             for (int i = 0; i < count; i++) {
-                float fraction = top > 0 ? (float) Math.max(0, Math.min(1, values.get(i) / top)) : 0f;
+                float fraction = shown[i];
                 float x0 = left + i * slot + (slot - barWidth) / 2f;
                 float y1 = plotTop + plotH;
                 float y0 = y1 - fraction * plotH;
@@ -478,7 +571,7 @@ public class ApkpyChart extends View {
             float[] xs = new float[count];
             float[] ys = new float[count];
             for (int i = 0; i < count; i++) {
-                float fraction = top > 0 ? (float) Math.max(0, Math.min(1, values.get(i) / top)) : 0f;
+                float fraction = shown[i];
                 xs[i] = left + i * slot + slot / 2f;
                 ys[i] = plotTop + plotH - fraction * plotH;
                 hitRects.add(new float[]{dp(xs[i] - slot / 2f), dp(plotTop), dp(xs[i] + slot / 2f),
@@ -538,11 +631,13 @@ public class ApkpyChart extends View {
         for (int i = 0; i < numbers.length; i++) {
             numbers[i] = values.get(i);
         }
-        float[][] arcs = slices(numbers);
+        float[][] goal = slices(numbers);
         boolean any = false;
-        for (float[] arc : arcs) {
+        for (float[] arc : goal) {
             any = any || arc[1] > 0;
         }
+        float[][] arcs = growArcs(fromArcs, goal, grown);
+        drawnArcs = arcs;
         if (!any) {
             paint.setColor(track);
             canvas.drawArc(oval, 0, 360, false, paint);
@@ -593,7 +688,7 @@ public class ApkpyChart extends View {
         paint.setColor(track);
         paint.setStrokeCap(Paint.Cap.BUTT);
         canvas.drawArc(oval, 0, 360, false, paint);
-        float fraction = ringFraction(ringValue, ringMax);
+        float fraction = shownRing();
         if (fraction > 0) {
             paint.setColor(series);
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -654,5 +749,14 @@ public class ApkpyChart extends View {
 '''
 
 
-def generate_java(package):
-    return JAVA.replace('__PACKAGE__', package)
+def generate_java(package, preset=None):
+    """ApkpyChart for this app. Its numbers move as the Previewer's do: the
+    "value" moment of the theme's motion, through chart_rules.GROW_CURVE; with
+    motion="none" they change at once and ApkpyEase is not needed."""
+    from ... import motion
+    from . import motion as motion_feature
+    ms = motion.duration(rules.GROW_MOMENT, preset)
+    ease = motion_feature.java_new(rules.GROW_CURVE) if ms else 'null'
+    return (JAVA.replace('__PACKAGE__', package)
+            .replace('__GROW_MS__', str(ms))
+            .replace('__GROW_EASE__', ease))

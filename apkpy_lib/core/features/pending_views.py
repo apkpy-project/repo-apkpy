@@ -17,7 +17,8 @@ components. A write it makes to another screen is muted: left in the box, it
 would reset that screen -- a text somebody typed there -- every time a third
 screen opened.
 
-This covers ``set_value``, ``show()``/``hide()`` and ``set_items``: the rows
+This covers ``set_value``, ``show()``/``hide()``, ``disable()``/``enable()``
+and ``set_items``: the rows
 travel as the list would have stored them, normalised by the same emitters a
 set_items on the list's own screen uses. The other feed operations
 (``append_items``, ``merge_items``, ``update_item``...) still run on the
@@ -27,12 +28,13 @@ list's own screen.
 CLASS = "ApkpyPending"
 VALUE = "value"
 VISIBLE = "visible"
+ENABLED = "enabled"
 ITEMS = "items"
 HAS_MORE = "has_more"
 
 # (command type -> the kind of write it leaves in the box)
 _KINDS = {"comp_set_value": VALUE, "comp_visibility": VISIBLE,
-          "comp_set_items": ITEMS}
+          "comp_set_items": ITEMS, "comp_enabled": ENABLED}
 
 
 def _flat(components):

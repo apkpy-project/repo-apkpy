@@ -324,23 +324,50 @@ public final class Scene {
         return camera3d != null;
     }
 
+    /** The components added since the last step start (before the step's updates). */
+    private void startPending() {
+        if (starting.isEmpty()) return;
+        startingNow.addAll(starting);
+        starting.clear();
+        for (int i = 0; i < startingNow.size(); i++) {
+            Component c = startingNow.get(i);
+            if (!c.started && !c.entity.destroyed) {
+                c.started = true;
+                c.start();
+            }
+        }
+        startingNow.clear();
+    }
+
+    /**
+     * The Studio's scene editor: the scene as it is laid out, before its first step. The components start (so
+     * they draw) and the camera goes to what it follows; nothing updates, nothing moves, no rule runs.
+     */
+    public void layoutStart() {
+        startPending();
+        settleCamera();
+    }
+
+    /** The entities that are not children, in the order they were added. */
+    public List<Entity> roots() {
+        return java.util.Collections.unmodifiableList(roots);
+    }
+
+    /**
+     * One root entity's draw commands, as render() queues them (2D scenes, and the interface of 2.5D ones):
+     * the Studio's scene editor measures each thing with them.
+     */
+    public void queueRoot(Entity e, RenderQueue queue, Mat3 view, Mat3 screen) {
+        if (e.ui) drawUi(e, queue, screen, 1);
+        else if (!is25d()) draw(e, queue, view, 1);
+    }
+
     void step(double dt) {
         for (int i = 0; i < all.size(); i++) all.get(i).transform.savePrevious();
         camPrevX = camera.x;
         camPrevY = camera.y;
         camPrevE = cameraElevation;
-        if (!starting.isEmpty()) {
-            startingNow.addAll(starting);
-            starting.clear();
-            for (int i = 0; i < startingNow.size(); i++) {
-                Component c = startingNow.get(i);
-                if (!c.started && !c.entity.destroyed) {
-                    c.started = true;
-                    c.start();
-                }
-            }
-            startingNow.clear();
-        }
+        startPending();
         claimPresses();
         // by index: entities spawned during the step are updated from the next one
         int count = all.size();

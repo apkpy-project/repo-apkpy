@@ -22,6 +22,7 @@ The colours and sizes come from ``theme.pager_colors``/``tab_bar_height``,
 which the Previewer reads too.
 """
 
+from ... import motion
 from ...theme import pager_colors, tab_bar_height, TAB_INDICATOR_HEIGHT
 
 CODE = "U2040"
@@ -47,9 +48,8 @@ def colors(style, tokens):
 
 
 def all_caps(style):
-    """Material 2 tabs shout, as its buttons do; text-transform: none stops it."""
-    value = str((style or {}).get('text-transform', '')).strip().lower()
-    return value not in ('none', 'capitalize', 'lowercase')
+    """Material 3 writes a tab as it is; text-transform: uppercase asks for capitals."""
+    return str((style or {}).get('text-transform', '')).strip().lower() == 'uppercase'
 
 
 def refuse_orphan_tab(line=0):
@@ -74,7 +74,7 @@ def refuse_orphan_tab(line=0):
 
 
 def layout_xml(number, indent, package, host_height, fills, margin_xml, background_xml,
-               divider_xml, bar_dp, children_lines):
+               divider_xml, bar_dp, children_lines, text_appearance=None):
     """The host, the strip, the optional line and the pager holding the pages.
 
     ``host_height`` is the host's layout_height (and weight) attributes;
@@ -97,6 +97,8 @@ def layout_xml(number, indent, package, host_height, fills, margin_xml, backgrou
         f'{indent}        app:tabMode="fixed"',
         f'{indent}        app:tabGravity="fill"',
         f'{indent}        app:tabIndicatorHeight="{TAB_INDICATOR_HEIGHT}dp"',
+        *([f'{indent}        app:tabTextAppearance="{text_appearance}"']
+          if text_appearance else []),
         f'{indent}        app:tabIndicatorFullWidth="true" />',
         '',
     ]
@@ -163,7 +165,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.TextView;
 
 import com.google.android.material.tabs.TabLayout;
@@ -357,8 +359,9 @@ public class ApkpyPager extends ViewGroup {
             return;
         }
         animator = ValueAnimator.ofFloat(offset, target);
-        animator.setDuration(250);
-        animator.setInterpolator(new DecelerateInterpolator());
+        // The nav moment and the curve of motion.py, as the Previewer slides.
+        animator.setDuration(__NAV_MS__);
+        animator.setInterpolator(new PathInterpolator(0.4f, 0f, 0.2f, 1f));
         animator.addUpdateListener(animation -> {
             offset = (float) animation.getAnimatedValue();
             scrollTo(Math.round(offset * getWidth()), 0);
@@ -434,5 +437,7 @@ public class ApkpyPager extends ViewGroup {
 '''
 
 
-def generate_java(package):
-    return JAVA.replace('__PACKAGE__', package)
+def generate_java(package, preset=None):
+    """`preset` is Theme(motion=): the slide takes the nav moment of it."""
+    return (JAVA.replace('__PACKAGE__', package)
+            .replace('__NAV_MS__', str(motion.duration('nav', preset))))

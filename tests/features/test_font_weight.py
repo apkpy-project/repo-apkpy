@@ -87,7 +87,7 @@ class OverlaysAreWindowsToo(unittest.TestCase):
             self.activity.count("dialog.show();\n        ApkpyWeight.watch(dialog.getWindow());"), 2)
 
     def test_the_alert_is_watched(self):
-        self.assertIn("ApkpyWeight.watch(new AlertDialog.Builder(this)", self.activity)
+        self.assertIn("ApkpyWeight.watch(new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)", self.activity)
         self.assertIn(".show().getWindow());", self.activity)
 
 

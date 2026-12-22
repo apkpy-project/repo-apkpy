@@ -8,9 +8,12 @@ examples: one call per line, and lines under 120 characters.
 """
 import ast
 import bisect
+import contextlib
+import io
 import json
 import os
 import re
+import tokenize
 
 LINE_BREAK = re.compile(r"\r\n|\r|\n")
 EMPTY_LINES = re.compile(r"(?:[ \t]*(?:\r\n|\r|\n))*")
@@ -513,6 +516,28 @@ class Source:
         if self.on_change is not None and not joined:
             self.on_change(self)
 
+    @contextlib.contextmanager
+    def one_step(self):
+        """Every change made inside is undone in one go (a ready behaviour: a dozen edits, one Ctrl+Z). If one of
+        them fails, the text goes back to what it was before the first."""
+        before, depth, told = self.text, len(self.undo_stack), self.on_change
+        self.on_change = None
+        try:
+            yield self
+        except BaseException:
+            if self.text != before:
+                self.read(before)
+            del self.undo_stack[depth:]
+            raise
+        finally:
+            self.on_change = told
+        if self.text != before:
+            del self.undo_stack[depth:]
+            self.undo_stack.append(before)
+            self.merging = None
+            if told is not None:
+                told(self)
+
     def undo(self):
         if not self.undo_stack:
             return False
@@ -596,13 +621,56 @@ class Source:
         if index == 0:
             first = items[0]
             sep = ",%s%s" % (self.newline, align) if multi else ", "
-            self.replace(first.start, first.start, text + sep)
+            self.replace(first.start, first.start, self.wrapped(text, len(align), 1) + sep)
             return
         after = items[index - 1]
         line_end = self.lines.line_end(after.end)
         long = self.lines.column(after.end) + len(text) + 2 + (line_end - after.end) > WIDTH
-        sep = ",%s%s" % (self.newline, align) if multi or long else ", "
-        self.replace(after.end, after.end, sep + text)
+        if multi or long:
+            tail = line_end - after.end if index == len(items) else 1
+            self.replace(after.end, after.end, ",%s%s" % (self.newline, align) + self.wrapped(text, len(align), tail))
+        else:
+            self.replace(after.end, after.end, ", " + text)
+
+    def wrapped(self, text, column, tail=0):
+        """wrap_call with this file's line ends."""
+        return wrap_call(text, column, tail).replace("\n", self.newline)
+
+    def tidy_call(self, call):
+        """The call written again with each argument after the first on a line of its own, lined up under it, and
+        an argument too long for its line broken at its own arguments: Entity("coin",\\n Sprite(...),\\n ...), as
+        the examples write it. A call with a comment inside is left as it is."""
+        call = self.fresh(call)
+        if not call.items or has_comment(call.text):
+            return
+        column = self.lines.column(call.start)
+        head = self.text[call.start:call.items[0].end]
+        if "\n" in head:
+            return
+        align = column + (call.items[0].start - call.start)
+        texts = [self.text[i.start:i.end] for i in call.items[1:]]
+        after = self.lines.line_end(call.end) - call.end
+        texts = [t if "\n" in t else self.wrapped(t, align, 1 + (after if n == len(texts) - 1 else 0))
+                 for n, t in enumerate(texts)]
+        sep = "," + self.newline + " " * align
+        text = head + (sep + sep.join(texts) if texts else "") + self.text[call.items[-1].end:call.end].strip()
+        if text != call.text:
+            self.replace(call.start, call.end, text)
+
+    def refit(self, call):
+        """A call written again as wrap_call writes it (on one line when it fits, else broken at its arguments):
+        for one that was on one line and grew past it. A call with a comment inside is left as it is, and so is one
+        whose text cannot be put on one line without changing what it says."""
+        call = self.fresh(call)
+        if has_comment(call.text):
+            return
+        flat = one_line(call.text)
+        if flat is None:
+            return
+        tail = self.lines.line_end(call.end) - call.end
+        text = self.wrapped(flat, self.lines.column(call.start), tail)
+        if text != call.text:
+            self.replace(call.start, call.end, text)
 
     def one_per_line(self, group):
         """The items after the first each start a line of their own (Entity("coin",\\n Sprite(...),\\n ...)): new
@@ -741,6 +809,63 @@ def call_text(func, args=(), kwargs=(), column=0):
             line = candidate
     lines.append(line)
     return func + "(" + ("\n" + align).join(lines) + ")"
+
+
+def has_comment(text):
+    """A # comment somewhere in a piece of Python (not a # inside a text)."""
+    if "#" not in text:
+        return False
+    try:
+        return any(t.type == tokenize.COMMENT for t in tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return True
+
+
+def one_line(text):
+    """An expression written over several lines, on one (the same Python), or None when that would change it (a
+    text that runs over lines)."""
+    if "\n" not in text:
+        return text
+    try:
+        want = ast.dump(ast.parse(text.strip(), mode="eval"))
+    except SyntaxError:
+        return None
+    joined = " ".join(line.strip() for line in LINE_BREAK.split(text.strip()))
+    for flat in (re.sub(r"([(\[{]) | ([)\]}])", lambda m: m.group(1) or m.group(2), joined), joined):
+        try:
+            if ast.dump(ast.parse(flat, mode="eval")) == want:
+                return flat
+        except SyntaxError:
+            pass
+    return None
+
+
+def wrap_call(text, column=0, tail=0):
+    """A call written on one line that is too long for it (it starts at column, and tail characters follow it on
+    its last line): broken at its arguments, lined up under the first; an argument still too long then gets a line
+    of its own and is broken the same way. Anything else comes back as it is."""
+    if "\n" in text or column + len(text) + tail <= WIDTH:
+        return text
+    try:
+        node = check_expression(text)
+    except ValueError:
+        return text
+    if not isinstance(node, ast.Call) or any(k.arg is None for k in node.keywords) \
+            or any(isinstance(a, ast.Starred) for a in node.args):
+        return text
+    func = ast_text(text, node.func)
+    args = [ast_text(text, a) for a in node.args]
+    kwargs = [(k.arg, ast_text(text, k.value)) for k in node.keywords]
+    packed = call_text(func, args, kwargs, column)
+    lines = packed.split("\n")
+    widths = [column + len(lines[0])] + [len(line) for line in lines[1:]]
+    widths[-1] += tail
+    if max(widths) <= WIDTH:
+        return packed
+    inner = column + len(func) + 1
+    parts = [wrap_call(a, inner, 1) for a in args]
+    parts += ["%s=%s" % (k, wrap_call(v, inner + len(k) + 1, 1)) for k, v in kwargs]
+    return func + "(" + (",\n" + " " * inner).join(parts) + ")"
 
 
 def entity_text(name, components, kwargs=(), column=0):

@@ -42,6 +42,11 @@ public final class Entity {
         attach(transform);
     }
 
+    /** Where it was drawn last (its matrix to the surface): the Studio's scene editor reads its origin. */
+    public Mat3 lastDrawn() {
+        return renderMatrix;
+    }
+
     public Entity add(Component component) {
         attach(component);
         if (scene != null) scene.componentAdded(component);

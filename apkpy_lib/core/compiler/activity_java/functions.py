@@ -2,6 +2,9 @@
 import ast
 
 from ...features import push as push_feature
+from ...features import expander as expander_feature
+from ...features import kept_lists as kept_lists_feature
+from ...features import screen_motion as screen_motion_feature
 from ...features import chart as chart_feature
 from ...features import choice as choice_feature
 from ...features import field as field_feature
@@ -31,14 +34,17 @@ from ...features import function_values as function_values_feature
 from ...features import notifications as notifications_feature
 from ...features import camera as camera_feature
 from ...features import camera_view as camera_view_feature
+from ...features import motion as motion_feature
+from ...features import enabled as enabled_feature
 from .... import motion
 from ... import unsupported
-from ..state import _CUR_LIST_ARGS, _FN_TARGETS, _NUMBERISH_NAMES, _NUMERIC_CONSTS, _RETURNS_VALUE
+from ..state import (_CUR_LIST_ARGS, _FN_CALLED, _FN_TARGETS, _NUMBERISH_NAMES,
+                     _NUMERIC_CONSTS, _RETURNS_VALUE)
 from ..expressions import (
     _callback_call_args, _cmds_definitely_return, _cond_to_java, _emit_function_dispatch,
     _escape_java_literal, _forget_numberish, _https_body_java, _https_timeout_java,
     _if_compare_cond, _note_numberish, _parenthesized, _sql_params_java, _storage_default_java,
-    _storage_key_java, _text_value_java, _track_json_struct,
+    _argument_java, _storage_key_java, _text_value_java, _track_json_struct,
 )
 from ..statements import (
     _assign_rhs_java, _emit_apps_cmd, _emit_for_loop, _emit_language_set, _emit_list_append,
@@ -56,6 +62,13 @@ class Functions:
         lines = self.lines
         if self.has_saved_text:
             lines.extend(view_state_feature.ACTIVITY_MEMBERS.splitlines())
+        if self.uses_screen_motion:
+            lines.extend(screen_motion_feature.FINISH.splitlines())
+        if self.kept_lists:
+            lines.extend(kept_lists_feature.members(
+                self.kept_lists, self.scroll, self._mutated_feed_pyvars,
+                self._search_target_pyvars, feeds_feature.is_paginated,
+                {c['_java_var'] for c in self.kept_lists if kept_lists_feature.reloads(self, c)}))
 
         if self.reactive_states:
             for _state_var, _state_info in self.reactive_states.items():
@@ -127,7 +140,7 @@ class Functions:
         all_comps_flat = self.all_comps_flat
         _bool_callbacks = self.boolean_first_arg_callbacks or set()
         _fn_targets = sorted(n for n in _FN_TARGETS[0] if n in functions_map)
-        if _fn_targets:
+        if _fn_targets or _FN_CALLED[0]:
             _emit_function_dispatch(lines, functions_map, _fn_targets, _bool_callbacks)
 
         for f_name, f_info in functions_map.items():
@@ -155,17 +168,24 @@ class Functions:
             _num_args = {arg: kind
                          for arg, kind in (f_info.get('numeric_args') or {}).items()
                          if arg not in _bool_arg_names}
+            # Those an int at one call and a float at another (inc(3), inc(2.5)):
+            # numbers whose kind the value says, as `t = sum(xs)` is
+            # (_NUMBERISH_NAMES), and not floats. Read as floats, inc(3) was
+            # 4.0, [x] held 3.0, and sign(3) stopped on Long.parseLong("3.0").
+            _mixed_args = set(f_info.get('mixed_numeric_args') or ()) & set(_num_args)
+            _num_args = {arg: kind for arg, kind in _num_args.items() if arg not in _mixed_args}
 
             def _gen_cmds_local(cmds_list, indent, declared_vars=None, _num_args=_num_args,
                                 _params=tuple(f_info['args']),
                                 _list_params=tuple(f_info.get('list_params') or ()),
-                                _param_kinds=dict(f_info.get('param_kinds') or {})):
+                                _param_kinds=dict(f_info.get('param_kinds') or {}),
+                                _mixed_args=_mixed_args):
                 if declared_vars is None:
                     # The parameters are Java's already: `if tags is None: tags = []`
                     # declared tags a second time before the if, and javac stopped.
                     declared_vars = set(_params)
                     self._numeric_vars.clear()  # novo corpo top-level → esquece numéricos anteriores
-                    _NUMBERISH_NAMES[0] = set()
+                    _NUMBERISH_NAMES[0] = set(_mixed_args)
                     self._struct_kinds.clear()
                     self._struct_kinds.update(_param_kinds)
                     self._struct_kinds.update({p: 'list' for p in _list_params})
@@ -185,6 +205,9 @@ class Functions:
                         duration = max(500, int(c.get('duration', 3000)))
                         lines.append(f"{indent}{{")
                         lines.append(f"{indent}    Snackbar _apkpyBar = Snackbar.make(findViewById(android.R.id.content), String.valueOf({msg_expr}), Snackbar.LENGTH_INDEFINITE);")
+                        if self.bottom_nav_info:
+                            lines.append(f"{indent}    android.view.View _apkpyNavBar = findViewById(R.id.bottom_nav);")
+                            lines.append(f"{indent}    if (_apkpyNavBar != null && _apkpyNavBar.isShown()) _apkpyBar.setAnchorView(_apkpyNavBar);")
                         lines.append(f"{indent}    _apkpyBar.setDuration({duration});")
                         if c.get('action_node'):
                             action_expr = self._val_to_java(c['action_node'])
@@ -465,7 +488,7 @@ class Functions:
                     elif c['type'] == 'function_call' and function_values_feature.is_call_name(c['name']):
                         # f(x) on a line of its own, f a function kept in a value.
                         lines.append(f"{indent}_apkpyCall(" + ", ".join(
-                            "String.valueOf(%s)" % self._val_to_java(a) for a in c.get('args_nodes', [])) + ");")
+                            _argument_java(a, self._val_to_java) for a in c.get('args_nodes', [])) + ");")
                     elif c['type'] == 'function_call':
                         if c['name'] not in functions_map:
                             unsupported.raise_unknown_function(
@@ -477,10 +500,9 @@ class Functions:
                         lines.append(f"{indent}Intent _navIntent = new Intent({class_name}.this, {to_class}.class);")
                         for k, v_node in (c.get('data') or []):
                             lines.append(f"{indent}_navIntent.putExtra(\"{_escape_java_literal(str(k))}\", String.valueOf({self._val_to_java(v_node)}));")
-                        lines.append(f"{indent}startActivity(_navIntent);")
-                        self._emit_screen_transition(c, indent)
+                        lines.extend(self._start_screen(c, "_navIntent", indent))
                     elif c['type'] == 'navigate_back':
-                        lines.append(f"{indent}{class_name}.this.finish();")
+                        lines.append(f"{indent}{class_name}.this.{'finishAfterTransition' if self.uses_heroes else 'finish'}();")
                     elif c['type'] == 'request_permission':
                         lines.append(f"{indent}ActivityCompat.requestPermissions({class_name}.this, new String[]{{Manifest.permission.{c['perm']}}}, PERMISSION_REQ_{c['perm']});")
                     elif c['type'] == 'if_has_permission':
@@ -650,12 +672,12 @@ class Functions:
                             declared_vars.add(c['var'])
                         _track_json_struct(c['var'], c['val_node'], self._json_struct_vars, self._struct_kinds, self._kind_of)
                         _ne_t = self._numeric_java_expr(c['val_node'])
+                        _note_numberish(c['var'], c['val_node'], self._numeric_java_expr, _ne_t)
                         if _ne_t is not None:
                             self._numeric_vars[c['var']] = _ne_t[1]
                         else:
                             self._numeric_vars.pop(c['var'], None)
                             declared_vars.add(c['var'])
-                        _note_numberish(c['var'], c['val_node'], self._numeric_java_expr, _ne_t)
                     elif c['type'] == 'crypto_verify_assign':
                         pw_java     = self._val_to_java(c['pw_node'])
                         stored_java = self._val_to_java(c['stored_node'])
@@ -828,6 +850,21 @@ class Functions:
                             _state_java = f"String.valueOf({self._val_to_java(_node)})"
                         if jv:
                             lines.append(f"{indent}_apkpySetState(R.id.{jv}, {_state_java});")
+                    elif c['type'] == 'comp_animate':
+                        jv = self._visible_view_of(c['py_var'])
+                        if jv:
+                            lines.extend(motion_feature.java(self, indent, c, jv))
+                    elif c['type'] == 'comp_swap':
+                        motion_feature.emit_swap(self, indent, c)
+                    elif c['type'] == 'comp_expander':
+                        expander_feature.emit(self, lines, indent, c)
+                    elif c['type'] == 'comp_enabled':
+                        jv = self._visible_view_of(c['py_var'])
+                        if jv:
+                            lines.extend(enabled_feature.java(indent, c, jv))
+                        else:
+                            self._pending_put(indent, c, pending_views_feature.ENABLED,
+                                              '"1"' if c['on'] else '"0"')
                     elif c['type'] == 'comp_visibility':
                         jv = self._visible_view_of(c['py_var'])
                         if jv:

@@ -197,23 +197,66 @@ def ring_center_text(value, maximum, center=None):
     return '%d%%' % int(math.floor(ring_fraction(value, maximum) * 100 + 0.5))
 
 
-def bar_rects(values, left, top, width, height, scale_top):
-    """(x0, y0, x1, y1) for each bar in a plot box, from the zero line up."""
+def fractions(values, scale_top):
+    """How much of the plot's height each value fills, 0 to 1."""
+    return [max(0.0, min(1.0, float(value) / scale_top)) if scale_top > 0 else 0.0
+            for value in values]
+
+
+# -- Values that move (1.16) --------------------------------------------------
+# When the items or the value change, what was on screen moves to what is now
+# asked for: each bar's height, each point, each slice's arc and the ring's
+# share of the circle. What moves is the drawing, not the numbers: the axis is
+# the new one at once, and a bar goes from the height it had to the height it
+# has under that axis. The first draw grows from nothing. ApkpyChart has the
+# same three functions, and a test asks both.
+
+GROW_MOMENT = 'value'
+GROW_CURVE = 'emphasized_decelerate'
+
+
+def grow(before, after, progress):
+    """Each of ``after`` on its way from where ``before`` had it; one that
+    was not there before comes from 0."""
+    out = []
+    for index, target in enumerate(after):
+        start = before[index] if index < len(before) else 0.0
+        out.append(start + (target - start) * progress)
+    return out
+
+
+def grow_arcs(before, after, progress):
+    """(start, sweep) of each slice on its way. On the first draw every slice
+    opens from 12 o'clock; a slice that is new later opens where the circle
+    ends."""
+    out = []
+    for index, (start, sweep) in enumerate(after):
+        if index < len(before):
+            start0, sweep0 = before[index]
+        else:
+            start0, sweep0 = (270.0 if before else -90.0), 0.0
+        out.append((start0 + (start - start0) * progress, sweep0 + (sweep - sweep0) * progress))
+    return out
+
+
+def bar_rects(values, left, top, width, height, scale_top, shown=None):
+    """(x0, y0, x1, y1) for each bar in a plot box, from the zero line up.
+    ``shown`` are the heights on screen while they move (see grow)."""
     count = len(values)
     if count == 0 or width <= 0:
         return []
     slot = float(width) / count
     bar_width = slot * (1.0 - BAR_GAP)
     rects = []
-    for index, value in enumerate(values):
-        fraction = max(0.0, min(1.0, float(value) / scale_top)) if scale_top > 0 else 0.0
+    filled = fractions(values, scale_top) if shown is None else shown
+    for index, fraction in enumerate(filled):
         x0 = left + index * slot + (slot - bar_width) / 2.0
         y1 = top + height
         rects.append((x0, y1 - fraction * height, x0 + bar_width, y1))
     return rects
 
 
-def line_points(values, left, top, width, height, scale_top):
+def line_points(values, left, top, width, height, scale_top, shown=None):
     """(x, y) of each point, at the centre of its slot -- where a bar would
     stand -- so the first and last labels fit under the plot."""
     count = len(values)
@@ -221,9 +264,9 @@ def line_points(values, left, top, width, height, scale_top):
         return []
     slot = float(width) / count
     points = []
-    for index, value in enumerate(values):
+    filled = fractions(values, scale_top) if shown is None else shown
+    for index, fraction in enumerate(filled):
         x = left + index * slot + slot / 2.0
-        fraction = max(0.0, min(1.0, float(value) / scale_top)) if scale_top > 0 else 0.0
         points.append((x, top + height - fraction * height))
     return points
 

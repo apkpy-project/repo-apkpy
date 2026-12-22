@@ -3,6 +3,7 @@ recursive-include apkpy_lib/templates *
 recursive-include apkpy_lib/core *
 recursive-include apkpy_lib/assets *
 recursive-include apkpy_lib/icon_data *
+recursive-include apkpy_lib/font_data *
 # Games: the engine (built from game_engine/java), the schema, and the templates
 # that `apkpy start NAME --game` copies.
 recursive-include apkpy_lib/game *

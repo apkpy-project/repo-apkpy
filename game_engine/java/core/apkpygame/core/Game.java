@@ -4,6 +4,7 @@ import apkpygame.core.json.Json;
 import apkpygame.core.math.Mat3;
 import apkpygame.core.math.Rng;
 import apkpygame.core.render.DrawCommand;
+import apkpygame.core.render.FontData;
 import apkpygame.core.render.RenderQueue;
 import apkpygame.core.render.Texture;
 import apkpygame.core.render.View3D;
@@ -27,10 +28,20 @@ public final class Game {
 
     public final Platform platform;
     public final GameConfig config;
+    /** The Studio's Play page, while testing: the colliders and the solid tiles drawn over the game (debug also
+     * writes the fps and the step at the top). */
+    public boolean colliders;
     public final Assets assets;
     public final Input input = new Input();
     public final Viewport viewport;
     public final Rng random;
+    /** The seed the random started from (the game's, or a new one when the game's is 0). */
+    public final long seed;
+    /**
+     * The seed a game with seed 0 gets where a run must be the same each time (replays, pictures with no
+     * window, tests); 0: a new seed each game. The testkit sets it to 1.
+     */
+    public static long seedForZero = 0;
 
     private static volatile Game current;
 
@@ -56,7 +67,15 @@ public final class Game {
 
     private final RenderQueue queue = new RenderQueue();
     private final Mat3 screen = new Mat3(), camera = new Mat3(), view = new Mat3(), inverseView = new Mat3(),
-            overlay = new Mat3();
+            overlay = new Mat3(), worldScreen = new Mat3();
+
+    /**
+     * Virtual screen to surface pixels for the world (the shake included), during render: for components that
+     * place themselves on the screen rather than in the world (Parallax).
+     */
+    public Mat3 worldScreen() {
+        return worldScreen;
+    }
     private long fpsStart;
     private int frames, fps;
 
@@ -66,7 +85,8 @@ public final class Game {
         this.assets = new Assets(platform.assets());
         this.viewport = new Viewport(config.width, config.height, config.scale, config.pixelScale,
                 platform.phoneShortSide());
-        this.random = new Rng(config.seed);
+        this.seed = config.seed != 0 ? config.seed : seedForZero != 0 ? seedForZero : freshSeed();
+        this.random = new Rng(seed);
         this.stepSeconds = 1.0 / config.fixedHz;
         for (Map.Entry<String, Double> v : config.vars.entrySet()) vars.put(v.getKey(), v.getValue());
         assets.register("image", new Assets.Loader<Texture>() {
@@ -199,6 +219,82 @@ public final class Game {
         arrival = at == null ? "" : at;
         if (at != null) scene.arrive(at);
         scene.settleCamera();
+        shakeLeft = flashLeft = slowLeft = 0;                       // effects belong to the scene they began in
+        shakeX = shakeY = 0;
+        timeScale = 1;
+    }
+
+    // ── effects: shake, flash, slow motion, vibrate ──────────────────────
+
+    private double shakeStrength, shakeTotal, shakeLeft, shakeX, shakeY;
+    private int flashColor;
+    private double flashTotal, flashLeft;
+    private double timeScale = 1, slowLeft;
+
+    /**
+     * The world shakes (the interface stays still) by up to {@code strength} units, less and less, for
+     * {@code seconds}. A weaker shake does not cut a stronger one short.
+     */
+    public void shake(double strength, double seconds) {
+        if (strength <= 0 || seconds <= 0) return;
+        if (shakeLeft > 0 && strength < shakeStrength * shakeLeft / shakeTotal) return;
+        shakeStrength = strength;
+        shakeTotal = shakeLeft = seconds;
+    }
+
+    /** The whole screen in {@code color} (its alpha included: "#80ffffff" is half), fading out over {@code seconds}. */
+    public void flash(String color, double seconds) {
+        if (seconds <= 0) return;
+        flashColor = apkpygame.core.math.Color.parse(color, 0xFFFFFFFF);
+        flashTotal = flashLeft = seconds;
+    }
+
+    /**
+     * Time runs at {@code factor} (0.05 to 1) for {@code seconds} of real time: physics, timers, animations
+     * and scripts' dt. The input and the effects keep the real time.
+     */
+    public void slowMotion(double factor, double seconds) {
+        if (seconds <= 0) return;
+        timeScale = Math.max(0.05, Math.min(1, factor));
+        slowLeft = seconds;
+    }
+
+    /** How fast time runs now (1, or less during a slow_motion). */
+    public double timeScale() {
+        return timeScale;
+    }
+
+    /** The phone vibrates for {@code milliseconds} (the PC does nothing). Not while a journal is played again. */
+    public void vibrate(double milliseconds) {
+        if (replaying || milliseconds <= 0) return;
+        platform.vibrate((int) Math.min(5000, Math.round(milliseconds)));
+    }
+
+    /** The world's offset this step, in virtual units (x, y): the shake. */
+    public double shakeX() {
+        return shakeX;
+    }
+
+    public double shakeY() {
+        return shakeY;
+    }
+
+    /** Once per step, in real time: the effects run down. */
+    private void effects() {
+        if (shakeLeft > 0) {
+            shakeLeft -= stepSeconds;
+            double k = shakeLeft > 0 ? shakeStrength * shakeLeft / shakeTotal : 0;
+            double a = steps * 2.39996322972865332;                  // the golden angle: never the same way twice
+            shakeX = Math.cos(a) * k;
+            shakeY = Math.sin(a) * k;
+        } else {
+            shakeX = shakeY = 0;
+        }
+        if (flashLeft > 0) flashLeft -= stepSeconds;
+        if (slowLeft > 0) {
+            slowLeft -= stepSeconds;
+            if (slowLeft <= 1e-9) timeScale = 1;
+        }
     }
 
     private Map<String, Object> texts;
@@ -338,6 +434,12 @@ public final class Game {
         }
     }
 
+    /** A seed from the clock, mixed, in [1, 2^31): it stays exact in the journal's JSON numbers. */
+    private static long freshSeed() {
+        long s = new Rng(System.nanoTime() ^ System.currentTimeMillis() * 0x9E3779B97F4A7C15L).nextLong() >>> 33;
+        return s == 0 ? 1 : s;
+    }
+
     /** Reads game.json from the bundle. */
     public static Game load(Platform platform) {
         loadScripts(platform);
@@ -356,7 +458,10 @@ public final class Game {
         Map<String, Object> args = argsJson == null || argsJson.trim().isEmpty()
                 ? new LinkedHashMap<String, Object>() : Json.parseObject(argsJson);
         String name = sceneName == null || sceneName.isEmpty() ? config.startScene : sceneName;
-        if (journal == null) journal = new Journal(sceneName, argsJson);
+        if (journal == null) {
+            journal = new Journal(sceneName, argsJson);
+            journal.seed = seed;
+        }
         pendingScene = null;
         scene = SceneLoader.load(this, name, args);
         accumulator = 0;
@@ -431,6 +536,7 @@ public final class Game {
         }
         if (!replaying && viewport.surfaceWidth > 0) journal.size(steps, viewport.surfaceWidth, viewport.surfaceHeight);
         input.apply(viewport, picker, replaying ? null : journal, steps);
+        effects();
         if (fadePhase == 1) {                                     // to black: nothing moves
             scene.holdStill();
             steps++;
@@ -442,7 +548,7 @@ public final class Game {
             return;
         }
         if (fadePhase == 2 && --fadeLeft <= 0) fadePhase = 0;
-        scene.step(stepSeconds);
+        scene.step(stepSeconds * timeScale);
         steps++;
         if (pendingScene != null && !ended && fadePhase == 0) {
             if (pendingFade > 0) {
@@ -468,14 +574,15 @@ public final class Game {
         double alpha = Math.min(1, accumulator / stepSeconds);
         viewport.screenMatrix(screen);
         scene.camera.viewMatrix(viewport.width, viewport.height, camera);
-        view.set(screen).multiply(camera);
+        worldScreen.set(screen).translate(shakeX, shakeY);
+        view.set(worldScreen).multiply(camera);
         platform.renderer().begin(surfaceWidth, surfaceHeight, config.background);
         if (scene.is25d()) {
             scene.aimCamera3d(alpha, viewport.width / viewport.height);
             View3D v = scene.view3d;
             v.viewProjection.set(scene.camera3d.viewProjection);
-            v.x = viewport.offsetX;
-            v.y = viewport.offsetY;
+            v.x = viewport.offsetX + shakeX * viewport.scale;
+            v.y = viewport.offsetY + shakeY * viewport.scale;
             v.width = viewport.width * viewport.scale;
             v.height = viewport.height * viewport.scale;
             v.eyeX = scene.camera3d.eyeX;
@@ -492,6 +599,15 @@ public final class Game {
         }
         scene.render(queue, view, screen, alpha);
         queue.drawingUi = true;
+        if (flashLeft > 0) {
+            DrawCommand f = queue.add(DrawCommand.Kind.RECT);
+            f.layer = Integer.MAX_VALUE - 3;                       // over the interface, under a scene's fade
+            f.matrix.set(screen);
+            f.w = viewport.width;
+            f.h = viewport.height;
+            // (withAlpha multiplies the colour's own alpha: "#80ffffff" is a half flash)
+            f.color = apkpygame.core.math.Color.withAlpha(flashColor, Math.max(0, flashLeft - alpha * stepSeconds) / flashTotal);
+        }
         if (fadePhase != 0) {
             DrawCommand f = queue.add(DrawCommand.Kind.RECT);
             f.layer = Integer.MAX_VALUE - 2;
@@ -502,10 +618,13 @@ public final class Game {
             f.color = apkpygame.core.math.Color.withAlpha(0xFF000000, dark);
         }
         letterbox(surfaceWidth, surfaceHeight);
-        if (config.debug) {
-            if (!scene.is25d()) scene.physics.debugDraw(queue, view);     // 2D outlines: the 2D view only
-            debugOverlay();
+        if ((config.debug || colliders) && !scene.is25d()) {      // 2D outlines: the 2D view only
+            // the solid tiles in sight: around the camera, as far as a corner of the screen (it may turn)
+            double reach = Math.hypot(viewport.width, viewport.height) / 2 / scene.camera.zoom;
+            scene.physics.debugDraw(queue, view, scene.camera.x - reach, scene.camera.y - reach,
+                    scene.camera.x + reach, scene.camera.y + reach);
         }
+        if (config.debug) debugOverlay();
         queue.drawingUi = false;
         queue.clip(surfaceWidth, surfaceHeight);
         queue.flush(platform.renderer());
@@ -535,16 +654,37 @@ public final class Game {
         b.color = config.background;
     }
 
+    /**
+     * Game(debug=True): one line in the visible bottom left corner, on a dark band, so the game's own HUD
+     * (most games keep it at the top) stays readable under it.
+     */
     private void debugOverlay() {
+        String line = fps + " fps  " + scene.entityCount() + " entities  " + queue.culled() + " culled  step " + steps;
+        FontData font = FontData.SYSTEM;
+        double size = DEBUG_TEXT, pad = 3, width = 0;
+        for (int i = 0; i < line.length(); i++) width += font.advance(line.charAt(i)) * size;
+        double left = Math.max(0, viewport.toVirtualX(0)), bottom = Math.min(viewport.height, viewport.toVirtualY(viewport.surfaceHeight));
+        double top = bottom - font.line * size - 2 * pad;
+        DrawCommand band = queue.add(DrawCommand.Kind.RECT);
+        band.layer = Integer.MAX_VALUE;
+        band.matrix.set(viewport.screenMatrix(overlay));
+        band.x = left;
+        band.y = top;
+        band.w = width + 3 * pad;      // the platform's font may be a little wider than the measures
+        band.h = bottom - top;
+        band.color = 0x99000000;
         DrawCommand t = queue.add(DrawCommand.Kind.TEXT);
         t.layer = Integer.MAX_VALUE;
         t.matrix.set(viewport.screenMatrix(overlay));
-        t.x = 8;
-        t.y = 20;
-        t.size = 14;
+        t.x = left + pad;
+        t.y = top + pad + font.ascent * size;
+        t.size = size;
         t.color = 0xFFFFFFFF;
-        t.text = fps + " fps  " + scene.entityCount() + " entities  " + queue.culled() + " culled  step " + steps;
+        t.text = line;
     }
+
+    /** The size of Game(debug=True)'s line, in virtual pixels. */
+    static final double DEBUG_TEXT = 11;
 
     // ── ending: back to the ApkPy app ────────────────────────────────────
 
@@ -618,6 +758,7 @@ public final class Game {
         Journal.Saved saved = Journal.parse(journalJson);
         Game game = load(platform);
         game.journal = saved.journal;
+        game.random.reseed(saved.journal.seed);
         game.replaying = true;
         String lastOpen = null;
         try {
@@ -637,6 +778,8 @@ public final class Game {
                         game.viewport.update(Integer.parseInt(e[2]), Integer.parseInt(e[3]));
                     } else if (kind.equals("kd") || kind.equals("ku")) {
                         game.input.inject(kind.equals("kd") ? 3 : 4, 0, 0, 0, e[2]);
+                    } else if (kind.equals("t")) {
+                        game.input.inject(5, 0, Double.parseDouble(e[2]), Double.parseDouble(e[3]), null);
                     } else {
                         game.input.inject("dmu".indexOf(kind.charAt(0)), Integer.parseInt(e[2]),
                                 Double.parseDouble(e[3]), Double.parseDouble(e[4]), null);
